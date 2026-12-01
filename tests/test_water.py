@@ -48,3 +48,21 @@ def test_water_exports_imports_and_reports(client):
     assert client.post("/api/import", json=exported).json()["water_added"] == 1
     assert client.get("/api/days/2026-09-24").json()["water"] == {"lunch": 500, "evening_snack": 250}
     assert client.get("/api/days/2026-09-23").json()["water"] == {"breakfast": 250}
+
+
+def test_health_water_summary_view_model():
+    from app import health_view
+    from app.schemas import CATEGORIES
+    start, end = date(2026, 11, 1), date(2026, 11, 7)
+    drunk = {date(2026, 11, 2): {"breakfast": 250, "lunch": 500}, date(2026, 11, 5): {"dinner": 1500}, date(2026, 11, 6): {"lunch": 250}}
+    w = health_view.water(drunk, start, end, CATEGORIES)
+    assert w["logged"] == 3 and [t["value"] for t in w["tiles"]] == ["833 ml", "2.5 L", "1.5 L"]  # averages skip days not logged
+    assert w["tiles"][1]["sub"] == "3 of 7 days logged" and w["tiles"][2]["sub"] == "Thu 5 Nov"
+    assert [c["h"] is None for c in w["columns"]] == [True, False, True, True, False, False, True]
+    assert w["columns"][0]["read"] == "Sun 1 Nov · not logged" and w["latest"] == "Fri 6 Nov · 250 ml"
+    assert [g["label"] for g in w["lines"]] == ["500 ml", "1 L", "1.5 L", "2 L"]
+    day = health_view.water(drunk, date(2026, 11, 2), date(2026, 11, 2), CATEGORIES)
+    assert day["total"] == "750 ml" and [s["text"] for s in day["slots"]] == ["250 ml", "–", "500 ml", "–", "–", "–"]
+    assert day["slots"][2]["width"] == 100 and day["slots"][0]["width"] == 50
+    assert health_view.water({}, start, end, CATEGORIES)["logged"] == 0
+    assert health_view.litres(1333.4) == "1.33 L" and health_view.water_scale(5200) == (6000, [1000, 2000, 3000, 4000, 5000, 6000])

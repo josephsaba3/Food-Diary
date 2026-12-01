@@ -403,6 +403,19 @@ a.wk-row:hover{background:var(--softer)}
 .rhr-line path{fill:none;stroke:var(--green);stroke-width:1.6;stroke-linejoin:round;vector-effect:non-scaling-stroke;opacity:.5}
 .act{position:absolute;left:50%;width:7px;height:7px;margin-left:-3.5px;border-radius:50%;background:var(--bg);border:1.5px solid var(--green)}
 .gap{display:block}
+.water-tiles{margin-top:14px}
+.water-tiles .tile-value{font-size:20px;white-space:nowrap}
+.water-chart{border-bottom:0;padding-top:12px}
+.wcol{position:relative;flex:1;min-width:0;height:100%;border-radius:3px;background:transparent;border:0;padding:0;cursor:pointer}
+.wcol .bar{background:var(--chart-rest)}
+.wcol:hover,.wcol:focus-visible,.wcol.sel{background:var(--soft)}
+.wcol:hover .bar,.wcol:focus-visible .bar,.wcol.sel .bar{background:var(--blue)}
+.water-slots{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:10px}
+.water-slots li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) 64px;align-items:center;gap:12px;min-height:28px;font-size:14px}
+.water-slots li span:first-child{font-weight:500}
+.water-track{height:8px;border-radius:4px;background:var(--line-soft);overflow:hidden}
+.water-track i{display:block;height:100%;border-radius:4px;background:var(--blue)}
+.water-slots b{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
 .key-avg{width:14px!important;height:0!important;border-top:1.5px dashed var(--muted);border-radius:0!important}
 .key-workout{width:8px!important;height:8px!important;border-radius:50%!important;border:1.5px solid var(--green)}
 .key-gap{border:1px dashed var(--line-strong)}
@@ -514,6 +527,7 @@ body.plain .toast{bottom:24px}
   .health-layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:40px;align-items:start}
   .health-tiles{grid-template-columns:repeat(4,minmax(0,1fr))!important}
   .charts{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:40px}
+  .water-tiles .tile-value{font-size:26px}
   .lane.hr .lane-plot{--h:150px}
   .toast{bottom:28px;left:calc(50% + 124px)}
 }

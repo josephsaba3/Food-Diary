@@ -10,7 +10,8 @@ from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
 
-from .models import DayNote, Meal, Water
+from .diary import water_between
+from .models import DayNote, Meal
 from .schemas import CATEGORIES, IMPORT_FROM
 
 SPLIT = re.compile(r"\s*(?:\n|;|,|\s\+\s)\s*")
@@ -205,9 +206,7 @@ def report_view(session, start, end, include, health_days):
     meals = _meals_between(session, start, end)
     notes = {n.day: n.text for n in session.scalars(select(DayNote).where(DayNote.day >= start, DayNote.day <= end)) if n.text.strip()}
     health = {h["date"]: h.get("summary") or {} for h in health_days}
-    water = {}
-    for w in session.scalars(select(Water).where(Water.day >= start, Water.day <= end, Water.ml > 0)):
-        water.setdefault(w.day, {})[w.category] = w.ml
+    water = water_between(session, start, end)
     order = list(CATEGORIES)
     days = []
     for i in range((end - start).days + 1):

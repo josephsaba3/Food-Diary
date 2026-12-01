@@ -40,6 +40,14 @@ def day_water(session, day):
     return {row.category: row.ml for row in rows if row.ml > 0}
 
 
+def water_between(session, start, end):
+    """Millilitres of water per meal slot for each day from start to end: {date: {category: ml}}, days with none left out."""
+    water = {}
+    for row in session.scalars(select(Water).where(Water.day >= start, Water.day <= end, Water.ml > 0)):
+        water.setdefault(row.day, {})[row.category] = row.ml
+    return water
+
+
 def add_water(session, day, category, ml):
     """Add (or with a negative amount, take away) water for one slot. Adds commute, so two quick taps in different
     tabs both count; the slot stays between 0 and MAX_WATER_ML. Returns the slot's and the day's totals."""

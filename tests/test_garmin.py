@@ -441,6 +441,15 @@ def test_health_page_states(client, app, account):
     assert f'id="sel-view" href="/?date={chosen}"' in client.get(f"/health?period=30&day={chosen}").text
     diary = client.get(f"/?date={day - timedelta(days=3)}").text
     assert f'href="/health?start={day - timedelta(days=3)}&amp;end={day - timedelta(days=3)}"' in diary  # steps tile opens the day
+    # Water from the diary sits beside the watch data, whether or not the watch was worn.
+    assert "No water logged in these 30 days" in page
+    for n, ml in ((0, 500), (0, 250), (4, 1500)):
+        client.post(f"/api/days/{day - timedelta(days=n)}/water/lunch", json={"ml": ml})
+    page = client.get("/health?period=7").text
+    assert 'id="water-heading"' in page and "2 of 7 days logged" in page and page.count('class="wcol"') == 7
+    assert "1.13 L" in page and "2.25 L" in page and "750 ml</p>" in page  # average, total, latest day
+    one = client.get("/health").text  # today: no watch readings, but water still shows by meal
+    assert "No watch readings for this day" in one and "750 ml <small>total</small>" in one
 
 
 def test_health_view_model():

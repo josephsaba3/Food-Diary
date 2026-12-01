@@ -224,6 +224,63 @@ def build(health_days, start, end, today):
             "charts": charts, "rows": rows, "log_preview": LOG_PREVIEW, "client": client}
 
 
+# ---- water (from the diary, not the watch) ---------------------------------------
+
+def litres(ml):
+    """750 ml, 1.25 L, 12 L: whole millilitres under a litre, otherwise litres to two places."""
+    ml = int(ml + 0.5)
+    return f"{ml} ml" if ml < 1000 else f"{int(ml / 10 + 0.5) / 100:.2f}".rstrip("0").rstrip(".") + " L"
+
+
+def water_scale(peak):
+    """Chart top and gridline values in ml: at least 2 L, in steps of 500 ml, 1 L or 2 L."""
+    top = max(2000, math.ceil(peak * 1.05 / 500) * 500)
+    step = 500 if top <= 2000 else 1000 if top <= 6000 else 2000
+    top = math.ceil(top / step) * step
+    return top, list(range(step, top + 1, step))
+
+
+def water(drunk, start, end, categories):
+    """The Health page's water summary. drunk is {date: {category: ml}} for days with water logged.
+
+    Days with nothing logged are "not logged", never zero, so averages use logged days only.
+    One day breaks the total down by meal slot; longer periods show a bar per day.
+    """
+    days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+    totals = [sum(drunk.get(d, {}).values()) for d in days]
+    logged = [(d, t) for d, t in zip(days, totals) if t]
+    n = len(days)
+    view = {"n": n, "logged": len(logged), "today_link": f"/?date={end.isoformat()}"}
+    if n == 1:
+        slots = drunk.get(start, {})
+        biggest = max(slots.values(), default=0)
+        view.update(total=litres(totals[0]) if totals[0] else None, slots=[
+            {"label": label, "text": litres(slots[key]) if slots.get(key) else "–",
+             "width": pct(slots[key], 0, biggest) if slots.get(key) else None}
+            for key, label in categories.items()])
+        return view
+    if not logged:
+        return view
+    total = sum(t for _, t in logged)
+    average = total / len(logged)
+    best_day, best = max(logged, key=lambda x: x[1])
+    top, lines = water_scale(best)
+    columns = []
+    for i, (d, t) in enumerate(zip(days, totals)):
+        read = f"{short(d)} · {litres(t)}" if t else f"{short(d)} · not logged"
+        columns.append({"i": i, "h": pct(t, 0, top) if t else None, "read": read})
+    last_day, last = logged[-1]
+    view.update(
+        tiles=[{"label": "Daily average", "value": litres(average), "sub": "Logged days only"},
+               {"label": "Total", "value": litres(total), "sub": f"{len(logged)} of {n} days logged"},
+               {"label": "Most in a day", "value": litres(best), "sub": short(best_day)}],
+        lines=[{"bottom": pct(v, 0, top), "label": litres(v)} for v in lines],
+        average=pct(average, 0, top), columns=columns, dense=n > 45,
+        axis=axis_labels([{"date": d} for d in days], n),
+        latest=f"{short(last_day)} · {litres(last)}")
+    return view
+
+
 # ---- through the day (a single day in 15-minute slots) ------------------------
 
 DAY_MINUTES = 1440
