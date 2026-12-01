@@ -238,9 +238,10 @@ def create_app(settings=None, garmin_http=None, push_http=None):
                 view["selected"] = (day - first).days
             # One day shows every 15 minutes; longer periods show day by day.
             tl = timeline_view(db, first, view["days"][0]["summary"]) if view["n"] == 1 else None
+            water = health_view.water(diary.water_between(db, first, last), first, last, CATEGORIES)
         status = link.status()
         return templates.TemplateResponse(request, "health.html", context(request, view=view, period=key, section="health",
-            garmin=status, garmin_connected=status["connected"], tl=tl, limited="limiting" in (status["last_error"] or "")))
+            water=water, garmin=status, garmin_connected=status["connected"], tl=tl, limited="limiting" in (status["last_error"] or "")))
 
     def timeline_view(db, day, summary):
         stored = garmin.health_timeline(db, day)

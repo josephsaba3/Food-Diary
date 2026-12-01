@@ -480,6 +480,24 @@ function bindDayChart(section) {
   }));
 }
 bindDayChart($("#timeline"));
+// Water on Health: point at or tap a day's bar to read it; leaving the chart goes back to the latest day.
+const waterRead = $("#water-read");
+if (waterRead) {
+  const reset = () => { waterRead.textContent = waterRead.dataset.default; };
+  document.querySelectorAll(".wcol").forEach(col => {
+    const read = () => { waterRead.textContent = col.dataset.read; };
+    col.addEventListener("mouseenter", read); col.addEventListener("focus", read); col.addEventListener("blur", reset);
+    col.addEventListener("click", () => {
+      const on = !col.classList.contains("sel");
+      document.querySelectorAll(".wcol.sel").forEach(c => c.classList.remove("sel"));
+      col.classList.toggle("sel", on);
+      waterRead.dataset.default = on ? col.dataset.read : waterRead.dataset.latest;
+      read();
+    });
+  });
+  waterRead.dataset.latest = waterRead.dataset.default;
+  waterRead.closest(".water-chart").querySelector(".plot").addEventListener("mouseleave", reset);
+}
 const health = $(".health-layout-root");
 if (health && $("#health-data")) {
   const days = JSON.parse($("#health-data").textContent);

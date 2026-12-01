@@ -1,0 +1,35 @@
+{# Water on the Health page: what was logged in the diary, not measured by the watch. #}
+{% set w = water %}
+<section class="health-section water-summary" aria-labelledby="water-heading">
+  <div class="section-title"><h2 id="water-heading">Water</h2><a class="link-btn" href="{{ w.today_link }}">Add water</a></div>
+  {% if w.n == 1 %}
+    {% if not w.total %}<p class="section-sub">No water logged for this day. Add glasses on the Today page.</p>
+    {% else %}
+    <div class="hchart water-chart">
+      <div class="chead"><h3>By meal</h3><p class="cval">{{ w.total }} <small>total</small></p></div>
+      <ul class="water-slots">
+        {% for s in w.slots %}<li><span>{{ s.label }}</span><span class="water-track" aria-hidden="true">{% if s.width is not none %}<i data-pos="width:{{ '%.2f'|format(s.width) }}%"></i>{% endif %}</span><b>{{ s.text }}</b></li>{% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+  {% elif not w.logged %}
+    <p class="section-sub">No water logged in these {{ w.n }} days. Add glasses on the Today page.</p>
+  {% else %}
+    <div class="tiles three water-tiles">
+      {% for x in w.tiles %}<div class="tile outline"><span class="tile-label">{{ x.label }}</span><span class="tile-value">{{ x.value }}</span><span class="tile-sub">{{ x.sub }}</span></div>{% endfor %}
+    </div>
+    <div class="hchart water-chart{{ ' dense' if w.dense else '' }}">
+      <div class="chead"><h3>Each day</h3><p class="cval" id="water-read" data-default="{{ w.latest }}" aria-live="polite">{{ w.latest }}</p></div>
+      <div class="plot">
+        {% for g in w.lines %}<div class="gl" data-pos="bottom:{{ '%.2f'|format(g.bottom) }}%"><span>{{ g.label }}</span></div>{% endfor %}
+        <div class="avgl" data-pos="bottom:{{ '%.2f'|format(w.average) }}%"></div>
+        <div class="base"></div>
+        <div class="cols">
+          {% for col in w.columns %}<button class="wcol" type="button" data-read="{{ col.read }}" aria-label="{{ col.read }}">{% if col.h is not none %}<span class="bar" data-pos="height:{{ '%.2f'|format(col.h) }}%"></span>{% endif %}</button>{% endfor %}
+        </div>
+      </div>
+      <div class="xl" aria-hidden="true">{% for l in w.axis %}<span class="align-{{ l.align }}" data-pos="left:{{ '%.2f'|format(l.left) }}%">{{ l.text }}</span>{% endfor %}</div>
+    </div>
+    <p class="chart-key"><span class="key"><i class="key-avg"></i>Average on logged days</span><span>Days with no bar have no water logged</span></p>
+  {% endif %}
+</section>

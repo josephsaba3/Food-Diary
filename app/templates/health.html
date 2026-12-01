@@ -25,8 +25,10 @@
 
   {% if not v.worn_count %}
   <p class="health-nothing">No watch readings for {{ 'this day' if v.n == 1 else 'these days' }}. {% if garmin.connected %}If you wore your watch, sync to bring them in.{% else %}Link Garmin again in <a href="/settings#garmin">Settings</a> to bring in more days.{% endif %}</p>
+  {% include "_water.html" %}
   {% elif v.n == 1 %}
     {% include "_day_chart.html" %}
+    {% include "_water.html" %}
   {% else %}
   {% set a = v.averages %}
   <section class="tiles two health-tiles" aria-label="{{ a.heading }}">
@@ -39,6 +41,7 @@
     <div class="coverage-head"><p>Watch worn</p><p class="muted">{{ v.worn_count }} of {{ v.n }} days · averages use worn days only</p></div>
     <div class="coverage-strip" aria-hidden="true">{% for x in v.days %}<i class="{{ 'on' if x.worn else '' }}"></i>{% endfor %}</div>
   </section>
+  {% include "_water.html" %}
 
   {% set sel = v.days[v.selected] %}
   {% set c = v.charts %}
