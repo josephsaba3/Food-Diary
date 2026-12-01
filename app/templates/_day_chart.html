@@ -19,7 +19,7 @@
     <span class="tcursor" hidden></span>
   {% endmacro %}
   {% set vb = t.start ~ ' 0 ' ~ t.span ~ ' 100' %}
-  <div class="combo" data-slots='{{ t.slots|tojson }}'>
+  <div class="combo" data-slots='{{ t.slots|tojson }}' data-water='{{ t.water.bars|map(attribute="minute")|list|tojson }}' data-water-text='{{ t.water.bars|map(attribute="text")|list|tojson }}'>
     <p class="combo-readout" aria-live="polite">Point at or tap the chart to read a 15-minute slot.</p>
     {% if t.windows %}<div class="meal-tags" role="group" aria-label="Meals">{% for w in t.windows if w.inside %}<button type="button" class="meal-tag {{ w.edge }}" data-window="{{ w.key }}" aria-pressed="{{ 'true' if w.key == t.selected else 'false' }}" data-pos="left:{{ '%.3f'|format(w.left) }}%">{{ w.label }}</button>{% endfor %}</div>{% endif %}
 
@@ -72,7 +72,18 @@
         {% if not c.line and not c.dots %}<p class="tnone"><span>No Body Battery readings</span></p>{% endif %}
       </div>
     </div>
+    {% set c = t.water %}
+    <div class="lane water">
+      <div class="lane-label">Water <span>{% if c.total %}{{ c.total }}{% endif %}</span></div>
+      <div class="lane-plot" role="img" aria-label="Water from the diary{% if c.total %}, {{ c.total }} in all{% for b in c.bars %}, {{ b.text }} with {{ b.label|lower }}{% endfor %}{% else %}, none logged{% endif %}">
+        <div class="lane-base"></div>
+        {{ overlays() }}
+        {% for b in c.bars %}<span class="wdrop {{ b.edge }}" data-pos="left:{{ '%.3f'|format(b.left) }}%;height:{{ '%.2f'|format(b.height) }}%"><b>{{ b.text }}</b></span>{% endfor %}
+        {% if not c.total %}<p class="tnone"><span>No water logged</span></p>{% elif not c.bars %}<p class="tnone"><span>None at a meal time in these hours</span></p>{% endif %}
+      </div>
+    </div>
     <div class="xl" aria-hidden="true">{% for l in t.axis %}<span class="align-{{ l.align }}" data-pos="left:{{ '%.2f'|format(l.left) }}%">{{ l.text }}</span>{% endfor %}</div>
+    {% if t.water.off %}<p class="lane-note">Water · {{ t.water.off }}</p>{% endif %}
   </div>
   <p class="chart-key">
     <span class="key"><i class="key-rest"></i>Stress resting</span><span class="key"><i class="key-up"></i>Above rest</span>{% if t.high_runs %}<span class="key"><i class="key-high"></i>High stress (76+)</span>{% endif %}

@@ -454,6 +454,7 @@ function bindDayChart(section) {
   const first = Number(section.dataset.start), span = Number(section.dataset.end) - first;
   const slots = new Map(JSON.parse(combo.dataset.slots || "[]").map(slot => [slot.time, slot]));
   const resting = readout.textContent, cursors = section.querySelectorAll(".tcursor");
+  const waterAt = JSON.parse(combo.dataset.water || "[]"), waterText = JSON.parse(combo.dataset.waterText || "[]");
   const pad = n => String(n).padStart(2, "0"), clock = m => `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`;
   function read(event) {
     const box = event.currentTarget.getBoundingClientRect();
@@ -467,6 +468,7 @@ function bindDayChart(section) {
       if (slot.steps != null) parts.push(`${slot.steps.toLocaleString("en-AU")} steps`);
       if (slot.body_battery != null) parts.push(`Body Battery ${slot.body_battery}`);
     }
+    waterAt.forEach((m, i) => { if (m >= start && m < start + 15) parts.push(`water ${waterText[i]}`); });
     readout.textContent = parts.join(" · "); readout.classList.add("on");
     cursors.forEach(c => { c.hidden = false; c.style.left = `${(start + 7.5 - first) / span * 100}%`; });
   }

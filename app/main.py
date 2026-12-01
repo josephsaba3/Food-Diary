@@ -246,9 +246,10 @@ def create_app(settings=None, garmin_http=None, push_http=None):
     def timeline_view(db, day, summary):
         stored = garmin.health_timeline(db, day)
         now = now_local()
+        logged = diary.get_day(db, day)
         return health_view.day_chart(day, stored["slots"], garmin.activities_between(db, day, day),
-                                     diary.get_day(db, day)["meals"], stored["events"], summary,
-                                     now.hour * 60 + now.minute if day == now.date() else None, CATEGORIES)
+                                     logged["meals"], stored["events"], summary,
+                                     now.hour * 60 + now.minute if day == now.date() else None, CATEGORIES, logged["water"])
 
     @app.get("/settings")
     def settings_page(request: Request):

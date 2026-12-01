@@ -565,8 +565,12 @@ def waking_window(slots, summary, now_minute=None):
     return start, end
 
 
-def day_chart(day, slots, activities=(), meals=None, events=(), summary=None, now_minute=None, labels=None):
-    """The single-day Health view: tiles, the combined chart over waking hours, and a summary after each meal."""
+def day_chart(day, slots, activities=(), meals=None, events=(), summary=None, now_minute=None, labels=None, water=None):
+    """The single-day Health view: tiles, the combined chart over waking hours, and a summary after each meal.
+
+    water is the diary's {category: ml}. It's logged per meal slot, so it's drawn at that meal's logged time;
+    water for a slot with no meal time (or outside the chart's hours) is only counted in the lane's total.
+    """
     t = timeline(day, slots, activities, meals, events, summary)
     start, end = waking_window(slots, summary, now_minute)
     span = end - start
@@ -636,7 +640,24 @@ def day_chart(day, slots, activities=(), meals=None, events=(), summary=None, no
         top = max(shown, key=lambda b: b["value"])
         if top["value"] >= HIGH_STRESS:
             stress_peak = {"left": at(top["minute"] + 7.5), "bottom": top["value"], "value": top["value"], "time": _clock(top["minute"])}
+    drunk, drops, untimed, outside = water or {}, [], 0, 0
+    water_top = max([1000] + list(drunk.values()))
+    for key, ml in drunk.items():
+        m = _minutes((meals or {}).get(key, {}).get("time") or "")
+        if m is None:
+            untimed += ml
+            continue
+        if not start <= m <= end:
+            outside += ml
+            continue
+        left = at(m)
+        drops.append({"minute": m, "left": left, "height": pct(ml, 0, water_top) * 0.7, "text": litres(ml),
+                      "label": (labels or {}).get(key, key), "edge": "edge-start" if left < 5 else "edge-end" if left > 95 else ""})
+    drops.sort(key=lambda d: d["left"])
+    missing = [f"{litres(outside)} outside these hours" if outside else None, f"{litres(untimed)} with no meal time" if untimed else None]
+    water_lane = {"total": litres(sum(drunk.values())) if drunk else None, "bars": drops,
+                  "off": "Not on the chart: " + ", ".join(x for x in missing if x) + "." if untimed or outside else None}
     return {**t, "start": start, "end": end, "span": span, "periods": periods, "spans": spans, "axis": axis,
-            "high_runs": high_runs, "stress_peak": stress_peak,
+            "high_runs": high_runs, "stress_peak": stress_peak, "water": water_lane,
             "windows": windows, "selected": selected["key"] if selected else None, "peak": peak,
             "tiles": day_tiles(summary), "details": watch_details(summary, activities), "window_label": f"{_clock(start)}–{_clock(end % DAY_MINUTES) if end < DAY_MINUTES else '24:00'}"}
