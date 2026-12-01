@@ -66,3 +66,15 @@ def test_health_water_summary_view_model():
     assert day["slots"][2]["width"] == 100 and day["slots"][0]["width"] == 50
     assert health_view.water({}, start, end, CATEGORIES)["logged"] == 0
     assert health_view.litres(1333.4) == "1.33 L" and health_view.water_scale(5200) == (6000, [1000, 2000, 3000, 4000, 5000, 6000])
+
+
+def test_water_lane_in_the_day_chart():
+    from app import health_view
+    slots = [{"time": f"{h:02d}:00", "hr": 70, "hr_min": 65, "hr_max": 80} for h in range(7, 15)]
+    meals = {"breakfast": {"time": "07:30"}, "lunch": {"time": "12:30"}, "dinner": {"time": "19:00"}, "evening_snack": {"time": None}}
+    water = {"breakfast": 500, "lunch": 1500, "dinner": 250, "evening_snack": 250}
+    lane = health_view.day_chart(date(2026, 11, 19), slots, meals=meals, water=water, labels={"breakfast": "Breakfast", "lunch": "Lunch"})["water"]
+    assert lane["total"] == "2.5 L" and [b["text"] for b in lane["bars"]] == ["500 ml", "1.5 L"]
+    assert lane["bars"][1]["height"] == 70 and lane["bars"][0]["minute"] == 450
+    assert lane["off"] == "Not on the chart: 250 ml outside these hours, 250 ml with no meal time."
+    assert health_view.day_chart(date(2026, 11, 19), slots)["water"] == {"total": None, "bars": [], "off": None}

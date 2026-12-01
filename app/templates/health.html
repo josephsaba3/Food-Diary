@@ -28,7 +28,7 @@
   {% include "_water.html" %}
   {% elif v.n == 1 %}
     {% include "_day_chart.html" %}
-    {% include "_water.html" %}
+    {% if not tl.has_data %}{% include "_water.html" %}{% endif %}{# with readings, water is a lane in the day chart #}
   {% else %}
   {% set a = v.averages %}
   <section class="tiles two health-tiles" aria-label="{{ a.heading }}">

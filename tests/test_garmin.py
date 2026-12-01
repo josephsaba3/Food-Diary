@@ -494,19 +494,24 @@ def test_one_day_shows_every_metric_every_15_minutes_and_longer_periods_day_by_d
     day = today() - timedelta(days=1)
     client.put(f"/api/days/{day}/meals/breakfast", json={"time": "06:40", "food": "Oats", "symptom_status": "none",
                                                           "symptoms": "", "expected_version": 0})
+    client.post(f"/api/days/{day}/water/breakfast", json={"ml": 500})
+    client.post(f"/api/days/{day}/water/lunch", json={"ml": 250})  # no lunch time, so not placed on the chart
     assert client.post("/api/garmin/sync", json={"start": str(day), "end": str(day)}).json()["warnings"] == []
     page = client.get(f"/health?start={day}&end={day}").text
     assert "Your day with meals" in page and "Day by day" not in page and 'id="log-heading"' not in page
     assert '<span class="tile-label">Steps</span><span class="tile-value">11,234</span>' in page and "Goal of 10,000 passed" in page
     assert "49 <small>bpm</small>" in page and "Day range 45–171" in page and "28 <small>avg</small>" in page
-    lanes = [m for m in ("hr", "stress", "steps", "bb") if f'class="lane {m}"' in page]
-    assert lanes == ["hr", "stress", "steps", "bb"] and "resting 49" in page and "66 → 51" in page and ">119</span>" in page
+    lanes = [m for m in ("hr", "stress", "steps", "bb", "water") if f'class="lane {m}"' in page]
+    assert lanes == ["hr", "stress", "steps", "bb", "water"] and "resting 49" in page and "66 → 51" in page and ">119</span>" in page
     # Steps and stress levels aren't shared by this account: the lanes say so and point to the sign-in.
     assert page.count("Daily figure only") == 2 and 'href="/settings#garmin-account">Sign in to your Garmin account</a>' in page
     # After breakfast: what the watch measured in the next two hours, and the symptoms as recorded.
     assert "Around breakfast · 06:40" in page and "<span>Peak HR</span><b>119</b>" in page and '<b class="green">None</b>' in page
     assert 'title="Morning Run, 06:15–06:46"' in page and "More from your watch" in page and "7h 32m" in page
     assert "<td>06:15</td><td>71 bpm</td><td>68–74</td><td>61</td>" in page
+    # Water from the diary is a lane on the same clock, drawn at the meal's time; the separate summary isn't repeated.
+    assert "Water · Not on the chart: 250 ml with no meal time." in page and page.count('class="wdrop') == 1 and "<b>500 ml</b>" in page
+    assert "500 ml with breakfast" in page and 'data-water=\'[400]\'' in page and 'id="water-heading"' not in page
     # Longer periods chart day by day, and each day links to its 15-minute view.
     week = client.get("/health?period=7").text
     assert "Day by day" in week and 'id="timeline"' not in week and 'id="sheet-detail"' in week and 'id="log-heading"' in week
