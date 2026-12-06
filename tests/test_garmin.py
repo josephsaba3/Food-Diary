@@ -661,3 +661,29 @@ def test_garmin_account_rate_limits_and_sign_outs(client, app, account, signin):
     for _ in range(4):
         client.post("/api/garmin/account/login", json={"email": "me@example.com", "password": "nope"})
     assert client.post("/api/garmin/account/login", json={"email": "me@example.com", "password": "nope"}).status_code == 429
+
+
+def test_garmin_failures_are_logged_with_path_and_reply(client, account, caplog):
+    client.post("/api/garmin/key", json={"api_key": KEY})
+    account.fail = ApiError(500, "Internal   Server\nError")
+    with caplog.at_level("WARNING", logger="food_diary.garmin"):
+        detail = client.post("/api/garmin/sync", json={}).json()["detail"]
+    assert "HTTP 500" in detail and "/activitylist-service/activities/search/activities" in detail
+    assert "HTTP 500 from /usersummary-service/usersummary/daily: Internal Server Error" in caplog.text
+    assert "stopped after 0 days: HTTP 500 from /activitylist-service" in caplog.text
+
+
+def test_failed_key_exchange_stops_the_sync_at_once(client, account, caplog):
+    client.post("/api/garmin/key", json={"api_key": KEY})
+    account.revoked.update(account.issued)  # the token must be renewed...
+
+    def broken(api_key):
+        raise ApiError(500, "oops")
+    account.exchange = broken                # ...and Garmin's token service fails
+    account.calls.clear()
+    with caplog.at_level("WARNING", logger="food_diary.garmin"):
+        response = client.post("/api/garmin/sync", json={})
+    assert response.status_code == 400
+    assert "exchanging your Personal API key" in response.json()["detail"]
+    assert "HTTP 500 from /personalapitoken-service/personal-api/personal-api-key/token: oops" in caplog.text
+    assert len(account.calls) == 1  # one request got a 401; nothing else was tried
