@@ -11,6 +11,7 @@ Garmin each time.
 import base64
 import hashlib
 import json
+import logging
 import os
 import threading
 import time
@@ -39,6 +40,8 @@ TIMELINE_VERSION = 2  # Bump when timelines gain data, so downloads fetch older 
 ACCOUNT_TIMELINE_VERSION = 3  # ...and this one marks days fetched with the Garmin account (steps and stress)
 MFA_SECONDS = 600     # how long a Garmin sign-in waits for its MFA code
 
+log = logging.getLogger("food_diary.garmin")
+
 
 class GarminError(RuntimeError):
     """A failure with a message that is safe and useful to show the user."""
@@ -48,6 +51,15 @@ class ApiError(Exception):
     def __init__(self, status, text="", retry_after=None):
         super().__init__(f"Garmin returned HTTP {status}")
         self.status, self.text, self.retry_after = status, text, retry_after
+        self.path = None     # the Garmin path that answered, set by GarminLink for logs and messages
+        self.fatal = False   # set when no later request can succeed either (the key exchange failed)
+
+
+def detail(error):
+    """One log line on what Garmin answered: status, path and the start of its reply (never the token or key)."""
+    text = " ".join(str(getattr(error, "text", "") or "").split())[:300]
+    return f"HTTP {getattr(error, 'status', None)} from {getattr(error, 'path', None) or 'an unknown path'}" + \
+        (f": {text}" if text else " (empty reply)")
 
 
 def retry_after(response):
@@ -104,12 +116,15 @@ def describe(error):
         return GarminError("Garmin is limiting requests right now. Wait a few minutes and try again.")
     if status == 0:
         return GarminError("Couldn’t reach Garmin Connect. Try again shortly.")
-    return GarminError(f"Garmin returned an unexpected response (HTTP {status}). Try again shortly.")
+    path = getattr(error, "path", None)
+    where = (" when exchanging your Personal API key for an access token" if path == TOKEN_PATH
+             else f" to {path}" if path else "")
+    return GarminError(f"Garmin returned an unexpected response (HTTP {status}){where}. Try again shortly.")
 
 
 def is_fatal(error):
     """Errors that should stop a sync rather than skip one data set."""
-    return getattr(error, "status", None) in (0, 401, 403, 429)
+    return getattr(error, "fatal", False) or getattr(error, "status", None) in (0, 401, 403, 429)
 
 
 def trim(value, limit=40):
@@ -566,6 +581,8 @@ class GarminLink:
         try:
             token = self.http.exchange(api_key)
         except ApiError as error:
+            error.path = TOKEN_PATH
+            log.warning("Garmin didn't accept the Personal API key: %s", detail(error))
             raise describe(error) from error
         with self.sessions.begin() as db:
             account = db.get(GarminAccount, 1) or GarminAccount(id=1)
@@ -596,7 +613,12 @@ class GarminLink:
             raise GarminError("The saved Garmin key can’t be read (the session secret changed). Paste your Personal API key again in Settings.")
         if token and not force and expires - time.time() > TOKEN_REFRESH_WINDOW:
             return token
-        token = self.http.exchange(api_key)
+        try:
+            token = self.http.exchange(api_key)
+        except ApiError as error:
+            # Without a token every request would fail the same way: stop rather than try each one.
+            error.path, error.fatal = TOKEN_PATH, True
+            raise
         with self.sessions.begin() as db:
             account = db.get(GarminAccount, 1)
             if account:
@@ -629,12 +651,19 @@ class GarminLink:
     def _fetch(self, path, params, renew):
         token = self._token()
         try:
-            return self.http.get(token, path, params)
+            return self._call(token, path, params)
         except ApiError as error:
             if error.status != 401 or not renew:
                 raise
         # A token can be revoked before it expires; get a new one once.
-        return self.http.get(self._token(force=True), path, params)
+        return self._call(self._token(force=True), path, params)
+
+    def _call(self, token, path, params):
+        try:
+            return self.http.get(token, path, params)
+        except ApiError as error:
+            error.path = path
+            raise
 
     def _set_job(self, **values):
         if self.job and self.job.get("state") == "running":
@@ -669,6 +698,7 @@ class GarminLink:
             if is_fatal(error):
                 raise
             if error.status not in (204, 404):
+                log.warning("Garmin %s unavailable: %s", label, detail(error))
                 warnings.append(f"{label} unavailable (HTTP {error.status})")
             return None
 
@@ -962,6 +992,8 @@ class GarminLink:
                 db.execute(stale)
             activities_synced = len(kept)
         except (ApiError, GarminError) as error:
+            if isinstance(error, ApiError):
+                log.error("Garmin sync of %s to %s stopped after %d days: %s", start, end, synced, detail(error))
             stopped = describe(error)
             stopped.status = getattr(error, "status", None)
             self._record_error(str(stopped))
