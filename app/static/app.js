@@ -526,6 +526,7 @@ if (health && $("#health-data")) {
     $("#sel-view").href = `/?date=${day.iso}`;
     const worn = day.worn;
     setValue($('[data-value="steps"]'), worn ? fmt(day.steps) : null, "steps");
+    setValue($('[data-value="im"]'), worn && day.intensity ? day.intensity.total : null, "min");
     setValue($('[data-value="rhr"]'), worn ? day.rhr : null, "bpm");
     setValue($('[data-value="stress"]'), worn ? (day.stress ?? "–") : null, "avg");
     setValue($('[data-value="bb"]'), worn ? (day.bb_high != null ? `${day.bb_low}–${day.bb_high}` : "–") : null, "low–high");
@@ -549,7 +550,7 @@ if (health && $("#health-data")) {
   const join = parts => parts.filter(Boolean).join(" · ");
   function tilesFor(day) {
     const s = day.summary || {}, out = [];
-    const st = s.steps, hr = s.heart_rate, stress = s.stress, bb = s.body_battery, cal = s.calories, im = s.intensity_minutes;
+    const st = s.steps, hr = s.heart_rate, stress = s.stress, bb = s.body_battery, cal = s.calories, im = day.intensity;
     if (st?.total != null) out.push(tile("Steps", fmt(st.total), null, join([st.goal ? `Goal ${fmt(st.goal)}` : "", st.distance_km ? `${st.distance_km} km` : ""])));
     if (hr?.resting != null) out.push(tile("Resting heart rate", hr.resting, "bpm", join([hr.min != null ? `Range ${hr.min}–${hr.max}` : "", hr.resting_7_day_avg ? `7-day ${hr.resting_7_day_avg}` : ""])));
     if (stress?.average != null) out.push(tile("Stress", stress.average, "avg", join([stress.max != null ? `Peak ${stress.max}` : "", stress.high_minutes ? `${hm(stress.high_minutes)} high` : ""])));
@@ -557,15 +558,32 @@ if (health && $("#health-data")) {
     if (s.sleep?.total_minutes != null) out.push(tile("Sleep", hm(s.sleep.total_minutes), null, join([s.sleep.score != null ? `Score ${s.sleep.score}` : "", label(s.sleep.quality)])));
     if (s.hrv?.last_night_avg != null) out.push(tile("Overnight HRV", s.hrv.last_night_avg, "ms", label(s.hrv.status)));
     if (cal?.active != null) out.push(tile("Active calories", fmt(cal.active), null, cal.total != null ? `${fmt(cal.total)} total` : ""));
-    if (im && (im.moderate != null || im.vigorous != null)) out.push(tile("Intensity minutes", (im.moderate || 0) + 2 * (im.vigorous || 0), null, `${im.moderate || 0} moderate · ${im.vigorous || 0} vigorous`));
+    if (im) out.push(tile("Intensity minutes", im.total, null, `${im.moderate} moderate · ${im.vigorous} vigorous ×2`));
     if (s.respiration?.waking_avg != null) out.push(tile("Breathing", Math.round(s.respiration.waking_avg), "/min", "Awake average"));
-    const acts = day.activities || [];
-    if (!acts.length) out.push(tile("Workouts", "None", null, "No activity recorded", true));
-    else if (acts.length === 1) {
-      const a = acts[0];
-      out.push(tile("Workout", a.name || label(a.type), null, join([a.duration_minutes ? `${Math.round(a.duration_minutes)} min` : "", a.distance_km ? `${a.distance_km} km` : "", a.avg_hr ? `${a.avg_hr} bpm avg` : ""])));
-    } else out.push(tile("Workouts", acts.length, null, acts.map(a => a.name || label(a.type)).join(", ")));
+    if (!(day.workouts || []).length) out.push(tile("Workouts", "None", null, "No activity recorded", true));
     return out;
+  }
+  // Each workout in full: the same rows the single-day page shows, built by the server.
+  function workoutsFor(day) {
+    return (day.workouts || []).map(w => {
+      const card = el("article", "workout-card"), head = el("div", "workout-head");
+      head.append(el("b", null, w.name));
+      const meta = join([w.kind, w.when]);
+      if (meta) head.append(el("span", null, meta));
+      card.append(head);
+      if (w.facts.length) {
+        const list = el("dl", "workout-facts");
+        for (const f of w.facts) {
+          const row = el("div"), value = el("dd");
+          value.append(el("b", null, f.value));
+          if (f.sub) value.append(el("span", null, f.sub));
+          row.append(el("dt", null, f.label), value);
+          list.append(row);
+        }
+        card.append(list);
+      }
+      return card;
+    });
   }
   function fillSheet(i) {
     const day = days[i];
@@ -575,6 +593,7 @@ if (health && $("#health-data")) {
     $("#sheet-status").textContent = `${day.worn ? "Watch worn" : "No watch readings"} · ${synced}`;
     $("#sheet-empty").hidden = day.worn;
     $("#sheet-tiles").replaceChildren(...(day.worn ? tilesFor(day) : []));
+    $("#sheet-workouts").replaceChildren(...workoutsFor(day));
     $("#sheet-meals").href = $("#sheet-open").href = `/?date=${day.iso}`;
     if ($("#sheet-detail")) $("#sheet-detail").href = `/health?start=${day.iso}&end=${day.iso}`;
     $("#sheet-meals-sub").textContent = `What you logged in the diary on ${shortDate(day.iso)}`;

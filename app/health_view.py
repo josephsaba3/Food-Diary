@@ -49,6 +49,83 @@ def workout_label(activities):
     return name + (f" +{len(activities) - 1}" if len(activities) > 1 else "")
 
 
+def _label(value):
+    return str(value or "").replace("_", " ").capitalize()
+
+
+def intensity(summary):
+    """Garmin's intensity minutes for a day. Vigorous minutes count twice towards the weekly goal, as in Garmin Connect."""
+    im = (summary or {}).get("intensity_minutes") or {}
+    if im.get("moderate") is None and im.get("vigorous") is None:
+        return None
+    moderate, vigorous = im.get("moderate") or 0, im.get("vigorous") or 0
+    return {"moderate": moderate, "vigorous": vigorous, "total": moderate + 2 * vigorous, "goal": im.get("weekly_goal")}
+
+
+def workout_card(a):
+    """One workout as a heading and every measurement Garmin gave for it, as short label/value rows."""
+    facts = []
+
+    def add(label, value, sub=None):
+        facts.append({"label": label, "value": value, "sub": sub})
+
+    duration, moving = a.get("duration_minutes"), a.get("moving_minutes")
+    if duration:
+        add("Duration", _span(duration), f"{_span(moving)} moving" if moving and abs(moving - duration) >= 1 else None)
+    if a.get("distance_km"):
+        add("Distance", f"{a['distance_km']:g} km", a.get("pace"))
+    if a.get("avg_hr"):
+        add("Heart rate", f"{a['avg_hr']} bpm avg", f"{a['max_hr']} max" if a.get("max_hr") else None)
+    if a.get("calories"):
+        add("Calories", f"{fmt(a['calories'])} kcal")
+    if a.get("aerobic_training_effect") is not None or a.get("anaerobic_training_effect") is not None:
+        parts = [f"{a['aerobic_training_effect']:g} aerobic" if a.get("aerobic_training_effect") is not None else None,
+                 f"{a['anaerobic_training_effect']:g} anaerobic" if a.get("anaerobic_training_effect") is not None else None]
+        add("Training effect", parts[0] or parts[1], " · ".join(x for x in (parts[1] if parts[0] else None,
+                                                                          _label(a.get("training_effect_label")) or None) if x) or None)
+    if a.get("training_load"):
+        add("Training load", str(a["training_load"]))
+    if a.get("elevation_gain_m"):
+        add("Elevation gain", f"{fmt(a['elevation_gain_m'])} m")
+    if a.get("avg_cadence"):
+        add("Cadence", f"{a['avg_cadence']} steps/min")
+    if a.get("avg_power"):
+        add("Power", f"{a['avg_power']} W avg")
+    if a.get("steps"):
+        add("Steps", fmt(a["steps"]))
+    if a.get("sets"):
+        add("Sets", str(a["sets"]), f"{a['reps']} reps" if a.get("reps") else None)
+    if a.get("vo2max"):
+        add("VO2 max", f"{a['vo2max']:g}")
+    start = (a.get("start") or "")[11:16]
+    when = start
+    if start and duration:
+        hours, mins = (int(x) for x in start.split(":"))
+        end = (hours * 60 + mins + round(duration)) % (24 * 60)
+        when = f"{start}–{end // 60:02d}:{end % 60:02d}"
+    kind = _label(a.get("type"))
+    name = a.get("name") or kind or "Workout"
+    return {"name": name, "kind": kind if kind and kind.lower() not in name.lower() else None, "when": when or None, "facts": facts}
+
+
+def _span(minutes):
+    minutes = round(minutes)
+    return f"{minutes // 60}h {minutes % 60:02d}m" if minutes >= 60 else f"{minutes} min"
+
+
+def intensity_week(summaries, day):
+    """Intensity minutes from Monday to `day`, from the stored summaries of those days."""
+    days = [intensity(s) for s in summaries]
+    known = [d for d in days if d]
+    if not known:
+        return None
+    monday = day - timedelta(days=day.weekday())
+    goal = next((d["goal"] for d in reversed(known) if d.get("goal")), None)
+    total = sum(d["total"] for d in known)
+    return {"total": total, "goal": goal, "since": short(monday),
+            "meter": min(100, round(total / goal * 100)) if goal else None, "missing": len(days) - len(known)}
+
+
 def resolve_period(today, period=None, start=None, end=None):
     """Return (start, end, period_key). Custom ranges are clamped to MAX_DAYS and to today."""
     if start and end:
@@ -94,7 +171,7 @@ def build(health_days, start, end, today):
             "stress": (s.get("stress") or {}).get("average"),
             "bb_high": (s.get("body_battery") or {}).get("highest"),
             "bb_low": (s.get("body_battery") or {}).get("lowest"),
-            "workout": workout_label(acts), "activities": acts, "summary": s,
+            "workout": workout_label(acts), "activities": acts, "summary": s, "intensity": intensity(s),
             "synced_at": raw.get("synced_at"),
         })
     for x in days:
@@ -147,6 +224,20 @@ def build(health_days, start, end, today):
     # Selection defaults to the most recent worn day.
     selected = max((i for i, x in enumerate(days) if x["worn"]), default=n - 1)
 
+    # Intensity minutes: each day's total, the vigorous share (counted twice) drawn darker at the bottom.
+    im_days = [x for x in worn if x["intensity"]]
+    im_top = max(60, math.ceil(max([x["intensity"]["total"] for x in im_days] + [0]) * 1.05 / 30) * 30)
+    im_step = 30 if im_top <= 120 else 60 if im_top <= 300 else 120
+    im_total = sum(x["intensity"]["total"] for x in im_days)
+    im_goal = next((x["intensity"]["goal"] for x in reversed(im_days) if x["intensity"].get("goal")), None)
+    im_note = None
+    if im_days:
+        weeks = n / 7
+        im_note = f"{fmt(im_total)} in these {n} days" + (f" · {fmt(im_total / weeks)} a week on average" if n >= 7 else "")
+        if im_goal:
+            im_note += f" · Garmin goal {fmt(im_goal)} a week"
+        im_note += ". Vigorous minutes count twice."
+
     peak = max([x["steps"] or 0 for x in days] + [0])
     steps_top, steps_lines = nice_steps_top(peak)
     rhr_lo = rhr_hi = None
@@ -175,6 +266,9 @@ def build(health_days, start, end, today):
             col["rhr_y"] = None
             pen = False
         col["workout"] = bool(x["workout"]) and x["worn"]
+        im = x["intensity"] if x["worn"] else None
+        col["im_h"] = pct(im["total"], 0, im_top) if im else None
+        col["im_vig_h"] = pct(2 * im["vigorous"], 0, im_top) if im and im["vigorous"] else None
         columns.append(col)
 
     charts = {
@@ -182,6 +276,8 @@ def build(health_days, start, end, today):
         "steps_avg": pct(mean("steps"), 0, steps_top) if mean("steps") is not None else None,
         "rhr_lines": [{"bottom": pct(v, rhr_lo, rhr_hi), "label": str(v)} for v in rhr_lines],
         "rhr_path": " ".join(path),
+        "im_lines": [{"bottom": pct(v, 0, im_top), "label": str(v)} for v in range(im_step, im_top + 1, im_step)],
+        "im_note": im_note,
         "axis": axis_labels(days, n) if n else [],
         "dense": n > 45,
     }
@@ -217,6 +313,7 @@ def build(health_days, start, end, today):
     client = [{"iso": x["iso"], "short": x["short"], "long": x["long"], "worn": x["worn"],
                "steps": x["steps"], "rhr": x["rhr"], "stress": x["stress"], "bb_high": x["bb_high"], "bb_low": x["bb_low"],
                "workout": x["workout"], "summary": x["summary"], "activities": x["activities"],
+               "intensity": x["intensity"], "workouts": [workout_card(a) for a in x["activities"]],
                "synced_at": x["synced_at"]} for x in days]
 
     return {"start": start, "end": end, "label": range_label(start, end), "days": days, "n": n,
@@ -520,8 +617,8 @@ def day_tiles(summary):
     return tiles
 
 
-def watch_details(summary, activities=()):
-    """The rest of the day's Garmin summary as short rows: sleep, HRV, workouts, calories, breathing, SpO2."""
+def watch_details(summary):
+    """The rest of the day's Garmin summary as short rows: sleep, HRV, calories, breathing, SpO2."""
     s = summary or {}
     sleep, hrv, cal = s.get("sleep") or {}, s.get("hrv") or {}, s.get("calories") or {}
     hm = lambda m: f"{int(m) // 60}h {int(m) % 60:02d}m"
@@ -533,11 +630,6 @@ def watch_details(summary, activities=()):
         rows.append({"label": "Sleep", "value": hm(sleep["total_minutes"]), "sub": " · ".join(x for x in extra if x)})
     if hrv.get("last_night_avg") is not None:
         rows.append({"label": "Overnight HRV", "value": f"{hrv['last_night_avg']} ms", "sub": label(hrv.get("status"))})
-    for a in activities or ():
-        name = a.get("name") or label(a.get("type")) or "Workout"
-        bits = [a.get("start", "")[11:16] or None, f"{round(a['duration_minutes'])} min" if a.get("duration_minutes") else None,
-                f"{a['distance_km']} km" if a.get("distance_km") else None, f"{a['avg_hr']} bpm avg" if a.get("avg_hr") else None]
-        rows.append({"label": "Workout", "value": name, "sub": " · ".join(x for x in bits if x)})
     if cal.get("active") is not None:
         rows.append({"label": "Active calories", "value": f"{round(cal['active']):,}", "sub": f"{round(cal['total']):,} total" if cal.get("total") else ""})
     if (s.get("respiration") or {}).get("waking_avg") is not None:
@@ -565,7 +657,16 @@ def waking_window(slots, summary, now_minute=None):
     return start, end
 
 
-def day_chart(day, slots, activities=(), meals=None, events=(), summary=None, now_minute=None, labels=None, water=None):
+def exercise(summary, activities=(), week=(), day=None):
+    """The day's intensity minutes (with the week so far, from Monday) and each workout in full."""
+    today = intensity(summary)
+    week_so_far = intensity_week(week, day) if week and day else None
+    if not today and not activities:
+        return None
+    return {"intensity": today, "week": week_so_far, "workouts": [workout_card(a) for a in activities or ()]}
+
+
+def day_chart(day, slots, activities=(), meals=None, events=(), summary=None, now_minute=None, labels=None, water=None, week=()):
     """The single-day Health view: tiles, the combined chart over waking hours, and a summary after each meal.
 
     water is the diary's {category: ml}. It's logged per meal slot, so it's drawn at that meal's logged time;
@@ -660,4 +761,5 @@ def day_chart(day, slots, activities=(), meals=None, events=(), summary=None, no
     return {**t, "start": start, "end": end, "span": span, "periods": periods, "spans": spans, "axis": axis,
             "high_runs": high_runs, "stress_peak": stress_peak, "water": water_lane,
             "windows": windows, "selected": selected["key"] if selected else None, "peak": peak,
-            "tiles": day_tiles(summary), "details": watch_details(summary, activities), "window_label": f"{_clock(start)}–{_clock(end % DAY_MINUTES) if end < DAY_MINUTES else '24:00'}"}
+            "tiles": day_tiles(summary), "details": watch_details(summary),
+            "exercise": exercise(summary, activities, week, day), "window_label": f"{_clock(start)}–{_clock(end % DAY_MINUTES) if end < DAY_MINUTES else '24:00'}"}
