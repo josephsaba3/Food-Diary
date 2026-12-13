@@ -57,10 +57,11 @@
           {%- if not x.worn -%}<span class="no-reading">No readings</span>
           {%- elif metric == 'steps' -%}{{ '{:,}'.format(x.steps) if x.steps is not none else '–' }}<small> steps</small>
           {%- elif metric == 'rhr' -%}{{ x.rhr }}<small> bpm</small>
+          {%- elif metric == 'im' -%}{% if x.intensity %}{{ x.intensity.total }}<small> min</small>{% else %}<span class="no-reading">No readings</span>{% endif %}
           {%- elif metric == 'stress' -%}{{ x.stress if x.stress is not none else '–' }}<small> avg</small>
           {%- else -%}{% if x.bb_high is not none %}{{ x.bb_low }}–{{ x.bb_high }}{% else %}–{% endif %}<small> low–high</small>{%- endif -%}
         {%- endmacro %}
-        {% for metric, title in (("steps", "Steps"), ("rhr", "Resting heart rate"), ("stress", "Stress"), ("bb", "Body Battery")) %}
+        {% for metric, title in (("steps", "Steps"), ("im", "Intensity minutes"), ("rhr", "Resting heart rate"), ("stress", "Stress"), ("bb", "Body Battery")) %}
         <div class="hchart" data-metric="{{ metric }}">
           <div class="chead"><h3>{{ title }}</h3><p class="cval" data-value="{{ metric }}">{{ value(metric, sel) }}</p></div>
           <div class="plot">
@@ -68,6 +69,7 @@
               {% if c.steps_avg is not none %}<div class="avgl" data-pos="bottom:{{ '%.2f'|format(c.steps_avg) }}%"></div>{% endif %}
             {% elif metric == 'rhr' %}{% for g in c.rhr_lines %}<div class="gl" data-pos="bottom:{{ '%.2f'|format(g.bottom) }}%"><span>{{ g.label }}</span></div>{% endfor %}
               <svg class="rhr-line" viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden="true"><path d="{{ c.rhr_path }}"/></svg>
+            {% elif metric == 'im' %}{% for g in c.im_lines %}<div class="gl" data-pos="bottom:{{ '%.2f'|format(g.bottom) }}%"><span>{{ g.label }}</span></div>{% endfor %}
             {% elif metric == 'stress' %}<div class="gl" data-pos="bottom:75%"><span>75 high</span></div><div class="gl" data-pos="bottom:25%"><span>25 rest</span></div>
             {% else %}<div class="gl" data-pos="bottom:100%"><span>100</span></div><div class="gl" data-pos="bottom:50%"><span>50</span></div>{% endif %}
             <div class="base"></div>
@@ -75,6 +77,7 @@
               {% for col in v.columns %}<button class="col{{ ' sel' if col.i == v.selected else '' }}" type="button" data-i="{{ col.i }}" {% if metric != 'steps' %}tabindex="-1"{% endif %} aria-label="{{ col.aria }}">
                 {%- if metric == 'steps' and col.steps_h is not none %}<span class="bar" data-pos="height:{{ '%.2f'|format(col.steps_h) }}%"></span>{% if col.workout %}<span class="act" data-pos="bottom:calc({{ '%.2f'|format(col.steps_h) }}% + 4px)"></span>{% endif %}
                 {%- elif metric == 'rhr' and col.rhr_y is not none %}<span class="dot" data-pos="bottom:{{ '%.2f'|format(col.rhr_y) }}%"></span>
+                {%- elif metric == 'im' and col.im_h is not none %}<span class="bar im" data-pos="height:{{ '%.2f'|format(col.im_h) }}%">{% if col.im_vig_h %}<span class="vig" data-pos="height:{{ '%.2f'|format(col.im_vig_h / col.im_h * 100 if col.im_h else 0) }}%"></span>{% endif %}</span>
                 {%- elif metric == 'stress' and col.stress_h is not none %}<span class="bar" data-pos="height:{{ '%.2f'|format(col.stress_h) }}%"></span>
                 {%- elif metric == 'bb' and col.bb %}<span class="bar range" data-pos="bottom:{{ '%.2f'|format(col.bb[0]) }}%;height:{{ '%.2f'|format(col.bb[1]) }}%"></span>
                 {%- else %}<span class="gap"></span>{% endif -%}
@@ -83,6 +86,7 @@
           </div>
           <div class="xl" aria-hidden="true">{% for l in c.axis %}<span class="align-{{ l.align }}" data-pos="left:{{ '%.2f'|format(l.left) }}%">{{ l.text }}</span>{% endfor %}</div>
           {% if metric == 'bb' %}<p class="hint">Each bar runs from the day’s lowest to its highest.</p>{% endif %}
+          {% if metric == 'im' %}<p class="hint">{% if c.im_note %}{{ c.im_note }} {% endif %}<span class="key"><i class="key-vig"></i>Vigorous</span> <span class="key"><i class="key-mod"></i>Moderate</span></p>{% endif %}
         </div>
         {% endfor %}
       </div>
@@ -108,6 +112,7 @@
       <div class="sheet-body">
         <p class="muted" id="sheet-empty" hidden>No watch readings this day.</p>
         <div class="sheet-tiles" id="sheet-tiles"></div>
+        <div class="sheet-workouts" id="sheet-workouts"></div>
         <a class="sheet-link" id="sheet-detail" href="/health"><span class="round">{{ icon('pulse', 20) }}</span><span class="rmain"><span class="rt">Through the day</span><span class="rs">Every 15 minutes, with your meals</span></span><span class="chev">{{ icon('right', 18) }}</span></a>
         <a class="sheet-link" id="sheet-meals" href="/"><span class="round">{{ icon('today', 20) }}</span><span class="rmain"><span class="rt">Meals and symptoms</span><span class="rs" id="sheet-meals-sub"></span></span><span class="chev">{{ icon('right', 18) }}</span></a>
       </div>

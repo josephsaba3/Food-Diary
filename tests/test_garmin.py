@@ -432,7 +432,10 @@ def test_health_page_states(client, app, account):
     page = client.get("/health?period=30").text
     assert "26 of 30 days" in page and "Steps per day" in page and "11,234" in page and "49.0" in page
     assert "No watch readings · 3 days" in page  # today and the two days before collapse into one row
-    assert page.count("class=\"col sel\"") == 4  # the latest worn day is selected in all four charts
+    assert page.count("class=\"col sel\"") == 5  # the latest worn day is selected in all five charts
+    # Intensity minutes: vigorous minutes count twice, as in Garmin Connect (20 moderate + 2 × 35 vigorous).
+    assert "<h3>Intensity minutes</h3>" in page and "90<small> min</small>" in page and "2,340 in these 30 days" in page
+    assert "546 a week on average" in page and 'class="vig"' in page
     assert "Show all 30 days" in page and 'href="/health" aria-current="page"' in page
     assert client.get("/health?start=2026-01-01&end=2026-12-31").status_code == 200
     custom = client.get(f"/health?start={day - timedelta(days=200)}&end={day}").text
@@ -472,6 +475,23 @@ def test_health_view_model():
     assert health_view.resolve_period(date(2026, 11, 20), start=date(2026, 1, 1), end=date(2026, 12, 1))[0] == date(2026, 11, 20) - timedelta(days=92)
 
 
+def test_intensity_minutes_and_workout_cards():
+    from app import health_view
+    assert health_view.intensity({}) is None
+    assert health_view.intensity({"intensity_minutes": {"vigorous": 10, "weekly_goal": 150}}) == {
+        "moderate": 0, "vigorous": 10, "total": 20, "goal": 150}
+    week = [{"intensity_minutes": {"moderate": 30, "weekly_goal": 150}}, {}, {"intensity_minutes": {"moderate": 10, "vigorous": 20}}]
+    assert health_view.intensity_week(week, date(2026, 12, 9)) == {"total": 80, "goal": 150, "since": "Mon 7 Dec", "meter": 53, "missing": 1}
+    lift = health_view.workout_card({"name": "Gym", "type": "strength_training", "start": "2026-12-09T18:00",
+                                     "duration_minutes": 75.4, "sets": 18, "reps": 140, "avg_hr": 110,
+                                     "anaerobic_training_effect": 2.1, "training_load": 64})
+    assert lift["kind"] == "Strength training" and lift["when"] == "18:00–19:15"
+    assert [(f["label"], f["value"], f["sub"]) for f in lift["facts"]] == [
+        ("Duration", "1h 15m", None), ("Heart rate", "110 bpm avg", None), ("Training effect", "2.1 anaerobic", None),
+        ("Training load", "64", None), ("Sets", "18", "140 reps")]
+    assert health_view.exercise({}, []) is None
+
+
 def test_timeline_folds_readings_into_15_minute_local_slots():
     day = "2026-11-19"
     slots = build_timeline(date.fromisoformat(day), heart_day(day), battery_day(day), SYDNEY)
@@ -508,6 +528,13 @@ def test_one_day_shows_every_metric_every_15_minutes_and_longer_periods_day_by_d
     # After breakfast: what the watch measured in the next two hours, and the symptoms as recorded.
     assert "Around breakfast · 06:40" in page and "<span>Peak HR</span><b>119</b>" in page and '<b class="green">None</b>' in page
     assert 'title="Morning Run, 06:15–06:46"' in page and "More from your watch" in page and "7h 32m" in page
+    # Exercise: the day's intensity minutes, the week so far, and every measurement of each workout.
+    assert 'id="exercise-heading"' in page and '<span class="tile-label">Intensity minutes</span><span class="tile-value">90</span>' in page
+    assert "20 moderate · 35 vigorous, counted twice" in page and "Week so far" in page
+    assert "<b>Morning Run</b><span>Running · 06:15–06:46</span>" in page and "<dt>Duration</dt><dd><b>31 min</b><span>30 min moving</span>" in page
+    assert "<b>6 km</b><span>5:00 /km</span>" in page and "<b>152 bpm avg</b><span>171 max</span>" in page
+    assert "<b>410 kcal</b>" in page and "<b>3.4 aerobic</b><span>Tempo</span>" in page
+    assert "<dt>Workout</dt>" not in page  # workouts moved out of "More from your watch"
     assert "<td>06:15</td><td>71 bpm</td><td>68–74</td><td>61</td>" in page
     # Water from the diary is a lane on the same clock, drawn at the meal's time; the separate summary isn't repeated.
     assert "Water · Not on the chart: 250 ml with no meal time." in page and page.count('class="wdrop') == 1 and "<b>500 ml</b>" in page

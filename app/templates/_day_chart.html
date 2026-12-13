@@ -123,3 +123,27 @@
   </section>
   {% endif %}
 </section>
+
+{% set ex = t.exercise %}
+{% if ex %}
+<section class="health-section exercise" aria-labelledby="exercise-heading">
+  <h2 id="exercise-heading">Exercise</h2>
+  {% if ex.intensity %}
+  <div class="tiles two intensity-tiles">
+    <div class="tile outline"><span class="tile-label">Intensity minutes</span><span class="tile-value">{{ ex.intensity.total }}</span>
+      <span class="tile-sub">{{ ex.intensity.moderate }} moderate · {{ ex.intensity.vigorous }} vigorous, counted twice</span></div>
+    {% if ex.week %}<div class="tile outline"><span class="tile-label">Week so far</span><span class="tile-value">{{ ex.week.total }}{% if ex.week.goal %} <small>of {{ ex.week.goal }}</small>{% endif %}</span>
+      {% if ex.week.meter is not none %}<span class="meter" aria-hidden="true"><i data-pos="width:{{ ex.week.meter }}%"></i></span>{% endif %}
+      <span class="tile-sub{{ ' good' if ex.week.goal and ex.week.total >= ex.week.goal else '' }}">Since {{ ex.week.since }}{% if ex.week.goal %} · {{ 'goal reached' if ex.week.total >= ex.week.goal else 'weekly goal' }}{% endif %}{% if ex.week.missing %} · {{ ex.week.missing }} {{ 'day' if ex.week.missing == 1 else 'days' }} without readings{% endif %}</span></div>{% endif %}
+  </div>
+  {% endif %}
+  {% for w in ex.workouts %}
+  <article class="workout-card">
+    <div class="workout-head"><b>{{ w.name }}</b>{% if w.kind or w.when %}<span>{{ [w.kind, w.when]|select|join(' · ') }}</span>{% endif %}</div>
+    {% if w.facts %}<dl class="workout-facts">{% for f in w.facts %}<div><dt>{{ f.label }}</dt><dd><b>{{ f.value }}</b>{% if f.sub %}<span>{{ f.sub }}</span>{% endif %}</dd></div>{% endfor %}</dl>{% endif %}
+  </article>
+  {% else %}
+  <p class="hint workout-none">No workouts recorded this day.</p>
+  {% endfor %}
+</section>
+{% endif %}
