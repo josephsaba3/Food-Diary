@@ -121,3 +121,26 @@ class Water(Base):
     category: Mapped[str] = mapped_column(String(32), primary_key=True)
     ml: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PolarAccount(Base):
+    """The single linked Polar Flow account: its AccessLink user id and access token (Fernet-encrypted)."""
+    __tablename__ = "polar_account"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(40))
+    access_token: Mapped[str] = mapped_column(Text)
+    connected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str] = mapped_column(Text, default="")
+
+
+class PolarNight(Base):
+    """One night from Polar (sleep, plus Nightly Recharge's overnight HRV and heart rate), keyed by the date it ended.
+
+    Kept apart from Garmin's health_days so neither sync overwrites the other; the two are joined when read."""
+    __tablename__ = "polar_nights"
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    summary: Mapped[str] = mapped_column(Text)
+    # Polar's answers for the night, as given: {"sleep": ..., "nightly_recharge": ...}.
+    raw: Mapped[str] = mapped_column(Text, default="{}")
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

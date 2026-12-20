@@ -2,7 +2,7 @@
 {% block title %}Health · Food diary{% endblock %}
 {% block content %}
 {% set v = view %}
-{% if not garmin.connected and not garmin.synced_days.count %}
+{% if not garmin.connected and not garmin.synced_days.count and not polar.connected and not polar.nights.count %}
 <main id="main" class="page health health-unlinked">
   <header class="page-head"><div><h1>Health</h1></div></header>
   <span class="round" aria-hidden="true">{{ icon('pulse', 26) }}</span>
@@ -14,7 +14,7 @@
 <main id="main" class="page wide health health-layout-root" data-start="{{ v.start }}" data-end="{{ v.end }}" data-selected="{{ v.selected }}">
   <header class="page-head">
     <div><p class="eyebrow">{{ tl.long if tl else v.label }}</p><h1>Health</h1></div>
-    {% if garmin.connected %}<button class="sync-btn" type="button" data-health-sync {% if limited %}disabled{% endif %}><span class="sync-dot{{ ' off' if not garmin.last_sync_at else '' }}"></span>{% if garmin.last_sync_at %}Synced {{ garmin.last_sync_at|clock }}{% else %}Sync{% endif %}{{ icon('sync', 18) }}</button>{% endif %}
+    {% if garmin.connected or polar.connected %}<button class="sync-btn" type="button" data-health-sync data-garmin="{{ 1 if garmin.connected else 0 }}" data-polar="{{ 1 if polar.connected else 0 }}" {% if limited %}disabled{% endif %}><span class="sync-dot{{ ' off' if not garmin.last_sync_at else '' }}"></span>{% if garmin.last_sync_at %}Synced {{ garmin.last_sync_at|clock }}{% else %}Sync{% endif %}{{ icon('sync', 18) }}</button>{% endif %}
   </header>
   <nav class="segmented health-range" aria-label="Period">
     {% for value, text in (("1", "Day"), ("7", "Week"), ("30", "Month"), ("90", "90 days")) %}<a href="/health?period={{ value }}" {% if period == value %}aria-current="page"{% endif %}>{{ text }}</a>{% endfor %}
@@ -128,7 +128,7 @@
       <div class="sheet-body" id="workout-body"></div>
     </div>
   </dialog>
-  <p class="health-footer">From your Garmin{% if garmin.last_sync_at %} · last synced {{ garmin.last_sync_at|localtime }}{% endif %}</p>
+  <p class="health-footer">From your Garmin{% if garmin.last_sync_at %} · last synced {{ garmin.last_sync_at|localtime }}{% endif %}{% if polar.nights.count %} · sleep, overnight HRV and Nightly Recharge from your Polar{% if polar.last_sync_at %}, synced {{ polar.last_sync_at|localtime }}{% endif %}{% endif %}</p>
 </main>
 {% endif %}
 {% endblock %}

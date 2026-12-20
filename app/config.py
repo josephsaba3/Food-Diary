@@ -22,15 +22,19 @@ def database_url_from_env():
     return url or "sqlite:///./food-diary.db"
 
 
-def garmin_sync_hours_from_env():
-    raw = os.getenv("GARMIN_SYNC_HOURS", "3").strip() or "0"
+def sync_hours_from_env(name="GARMIN_SYNC_HOURS", service="Garmin"):
+    raw = os.getenv(name, "3").strip() or "0"
     try:
         hours = float(raw)
     except ValueError:
-        raise RuntimeError("GARMIN_SYNC_HOURS must be a number of hours, or 0 to turn automatic Garmin syncing off.")
+        raise RuntimeError(f"{name} must be a number of hours, or 0 to turn automatic {service} syncing off.")
     if hours and hours < 1:
-        raise RuntimeError("GARMIN_SYNC_HOURS must be at least 1 (or 0 to turn it off) so Garmin isn't polled too often.")
+        raise RuntimeError(f"{name} must be at least 1 (or 0 to turn it off) so {service} isn't polled too often.")
     return hours
+
+
+def garmin_sync_hours_from_env():
+    return sync_hours_from_env()
 
 
 def int_from_env(name, default, low, high, hint, allow_zero=False):
@@ -60,6 +64,10 @@ class Settings:
     stress_alert_level: int = 76
     stress_alert_minutes: int = 30
     stress_check_minutes: int = 0
+    # Polar AccessLink API client (admin.polaraccesslink.com), for sleep and Nightly Recharge. Both empty: Polar is off.
+    polar_client_id: str = ""
+    polar_client_secret: str = ""
+    polar_sync_hours: float = 0
 
     @classmethod
     def from_env(cls):
@@ -76,7 +84,12 @@ class Settings:
             stress_alert_level=int_from_env("STRESS_ALERT_LEVEL", 76, 26, 100, "Garmin's high stress range starts at 76."),
             stress_alert_minutes=int_from_env("STRESS_ALERT_MINUTES", 30, 15, 240, "Use a multiple of 15, like 30."),
             stress_check_minutes=int_from_env("STRESS_CHECK_MINUTES", 30, 15, 720, "Use 0 to turn stress checks off.", allow_zero=True),
+            polar_client_id=os.getenv("POLAR_CLIENT_ID", "").strip(),
+            polar_client_secret=os.getenv("POLAR_CLIENT_SECRET", "").strip(),
+            polar_sync_hours=sync_hours_from_env("POLAR_SYNC_HOURS", "Polar"),
         )
+        if bool(settings.polar_client_id) != bool(settings.polar_client_secret):
+            raise RuntimeError("Set both POLAR_CLIENT_ID and POLAR_CLIENT_SECRET (from admin.polaraccesslink.com), or neither.")
         if len(settings.password) < 12 or len(settings.session_secret) < 32:
             raise RuntimeError("Set APP_PASSWORD (12+ characters) and SESSION_SECRET (32+ characters) in .env or Railway Variables.")
         parsed = urlparse(settings.base_url)
