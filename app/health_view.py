@@ -63,11 +63,14 @@ def intensity(summary):
 
 
 def workout_card(a):
-    """One workout as a heading and every measurement Garmin gave for it, as short label/value rows."""
-    facts = []
+    """One workout as a heading and every measurement Garmin gave for it, as short label/value rows.
 
-    def add(label, value, sub=None):
-        facts.append({"label": label, "value": value, "sub": sub})
+    facts show on the card; details (swim strokes, ride speed, fastest splits...) and the lap tables open
+    in a sheet from the card's button, so the page stays short unless they're wanted."""
+    facts, details = [], []
+
+    def add(label, value, sub=None, detail=False):
+        (details if detail else facts).append({"label": label, "value": value, "sub": sub})
 
     kind_key = a.get("type") or ""
     swim, cycling = "swim" in kind_key, any(w in kind_key for w in ("cycling", "biking", "ride"))
@@ -80,19 +83,19 @@ def workout_card(a):
         distance = f"{round(a['distance_km'] * 1000):,} m" if swim else f"{a['distance_km']:g} km"
         add("Distance", distance, a.get("pace"))
     if a.get("lengths"):
-        add("Lengths", fmt(a["lengths"]), f"{a['pool_length_m']:g} m pool" if a.get("pool_length_m") else None)
+        add("Lengths", fmt(a["lengths"]), f"{a['pool_length_m']:g} m pool" if a.get("pool_length_m") else None, True)
     if a.get("swolf"):
-        add("SWOLF", str(a["swolf"]), "Average per length")
+        add("SWOLF", str(a["swolf"]), "Average per length", True)
     if a.get("strokes") or a.get("strokes_per_length"):
         per = f"{a['strokes_per_length']:g} per length" if a.get("strokes_per_length") else None
-        add("Strokes", fmt(a["strokes"]) if a.get("strokes") else per, per if a.get("strokes") else None)
+        add("Strokes", fmt(a["strokes"]) if a.get("strokes") else per, per if a.get("strokes") else None, True)
     if a.get("avg_speed_kmh") and (cycling or not a.get("pace")):
-        add("Speed", f"{a['avg_speed_kmh']:g} km/h avg", f"{a['max_speed_kmh']:g} max" if a.get("max_speed_kmh") else None)
+        add("Speed", f"{a['avg_speed_kmh']:g} km/h avg", f"{a['max_speed_kmh']:g} max" if a.get("max_speed_kmh") else None, True)
     fastest = a.get("fastest") or {}
     if fastest:
         picks = sorted(fastest.items(), key=lambda kv: int(kv[0]))
         named = [f"{_distance_name(int(m))} {clock(sec)}" for m, sec in picks]
-        add("Fastest " + _distance_name(int(picks[0][0])), clock(picks[0][1]), " · ".join(named[1:]) or None)
+        add("Fastest " + _distance_name(int(picks[0][0])), clock(picks[0][1]), " · ".join(named[1:]) or None, True)
     if a.get("avg_hr"):
         add("Heart rate", f"{a['avg_hr']} bpm avg", f"{a['max_hr']} max" if a.get("max_hr") else None)
     if a.get("calories"):
@@ -107,15 +110,19 @@ def workout_card(a):
     if a.get("elevation_gain_m"):
         add("Elevation gain", f"{fmt(a['elevation_gain_m'])} m")
     if a.get("avg_cadence"):
-        add("Cadence", f"{a['avg_cadence']} steps/min", f"{a['stride_m']:g} m stride" if a.get("stride_m") else None)
+        add("Cadence", f"{a['avg_cadence']} steps/min")
+    if a.get("stride_m"):
+        add("Stride", f"{a['stride_m']:g} m", "Average length", True)
     if a.get("bike_cadence"):
-        add("Cadence", f"{a['bike_cadence']} rpm")
+        add("Cadence", f"{a['bike_cadence']} rpm", None, True)
     if a.get("swim_cadence"):
-        add("Stroke rate", f"{a['swim_cadence']} /min")
+        add("Stroke rate", f"{a['swim_cadence']} /min", None, True)
     if a.get("avg_power"):
-        extra = [f"{a['normalized_power']} normalised" if a.get("normalized_power") else None,
-                 f"{a['max_power']} max" if a.get("max_power") else None]
-        add("Power", f"{a['avg_power']} W avg", " · ".join(x for x in extra if x) or None)
+        add("Power", f"{a['avg_power']} W avg")
+    if a.get("normalized_power") or a.get("max_power"):
+        add("Normalised power" if a.get("normalized_power") else "Max power",
+            f"{a.get('normalized_power') or a['max_power']} W",
+            f"{a['max_power']} W max" if a.get("normalized_power") and a.get("max_power") else None, True)
     if a.get("steps"):
         add("Steps", fmt(a["steps"]))
     if a.get("sets"):
@@ -130,8 +137,13 @@ def workout_card(a):
         when = f"{start}–{end // 60:02d}:{end % 60:02d}"
     kind = _label(a.get("type"))
     name = a.get("name") or kind or "Workout"
+    splits = lap_tables(a)
+    more = None
+    if splits or details:
+        more = ("Intervals and lengths" if swim else "Splits and details" if any(t["title"].startswith("Splits") for t in splits)
+                else "Laps and details") if splits else "More details"
     return {"name": name, "kind": kind if kind and kind.lower() not in name.lower() else None, "when": when or None,
-            "facts": facts, "splits": lap_tables(a)}
+            "facts": facts, "details": details, "splits": splits, "more": more}
 
 
 def clock(seconds):

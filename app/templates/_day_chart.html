@@ -141,14 +141,7 @@
   <article class="workout-card">
     <div class="workout-head"><b>{{ w.name }}</b>{% if w.kind or w.when %}<span>{{ [w.kind, w.when]|select|join(' · ') }}</span>{% endif %}</div>
     {% if w.facts %}<dl class="workout-facts">{% for f in w.facts %}<div><dt>{{ f.label }}</dt><dd><b>{{ f.value }}</b>{% if f.sub %}<span>{{ f.sub }}</span>{% endif %}</dd></div>{% endfor %}</dl>{% endif %}
-    {% for s in w.splits %}
-    <details class="workout-splits"{{ ' open' if s.open else '' }}><summary>{{ s.title }}</summary>
-      <div class="splits-scroll"><table class="splits-table">
-        <thead><tr>{% for c in s.columns %}<th scope="col">{{ c }}</th>{% endfor %}</tr></thead>
-        <tbody>{% for r in s.rows %}<tr{% if r.rest %} class="rest"{% endif %}>{% for c in r.cells %}{% if loop.first %}<th scope="row">{{ c }}</th>{% else %}<td>{{ c }}</td>{% endif %}{% endfor %}</tr>{% endfor %}</tbody>
-      </table></div>
-    </details>
-    {% endfor %}
+    {% if w.more %}<button class="workout-more" type="button" data-workout='{{ w|tojson }}' aria-haspopup="dialog">{{ w.more }}{{ icon('right', 18) }}</button>{% endif %}
   </article>
   {% else %}
   <p class="hint workout-none">No workouts recorded this day.</p>

@@ -500,6 +500,60 @@ if (waterRead) {
   waterRead.dataset.latest = waterRead.dataset.default;
   waterRead.closest(".water-chart").querySelector(".plot").addEventListener("mouseleave", reset);
 }
+// A workout's laps, splits and extra measurements, in a sheet opened from its card's button.
+const workoutSheet = $("#workout-sheet");
+function chevron() {
+  const icon = $(".workout-more svg, .chev svg");
+  return icon ? icon.cloneNode(true) : document.createTextNode(" ›");
+}
+if (workoutSheet) {
+  const make = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
+  function splitTable(s) {
+    const box = make("details", "workout-splits"), table = make("table", "splits-table"), thead = make("thead"), head = make("tr"), body = make("tbody");
+    box.open = !!s.open;
+    for (const c of s.columns) { const th = make("th", null, c); th.scope = "col"; head.append(th); }
+    for (const r of s.rows) {
+      const tr = make("tr", r.rest ? "rest" : null);
+      r.cells.forEach((c, i) => { const cell = make(i ? "td" : "th", null, c); if (!i) cell.scope = "row"; tr.append(cell); });
+      body.append(tr);
+    }
+    thead.append(head);
+    table.append(thead, body);
+    const scroll = make("div", "splits-scroll");
+    scroll.append(table);
+    box.append(make("summary", null, s.title), scroll);
+    return box;
+  }
+  function openWorkout(w) {
+    $("#workout-title").textContent = w.name;
+    $("#workout-sub").textContent = [w.kind, w.when].filter(Boolean).join(" · ");
+    const body = $("#workout-body"), parts = [];
+    if ((w.details || []).length) {
+      const list = make("dl", "workout-facts");
+      for (const f of w.details) {
+        const row = make("div"), value = make("dd");
+        value.append(make("b", null, f.value));
+        if (f.sub) value.append(make("span", null, f.sub));
+        row.append(make("dt", null, f.label), value);
+        list.append(row);
+      }
+      parts.push(list);
+    }
+    for (const s of w.splits || []) parts.push(splitTable(s));
+    body.replaceChildren(...parts);
+    body.scrollTop = 0;
+    workoutSheet.showModal();
+    document.body.classList.add("sheet-open");
+  }
+  document.addEventListener("click", event => {
+    const button = event.target.closest("[data-workout]");
+    if (button) openWorkout(JSON.parse(button.dataset.workout));
+  });
+  workoutSheet.addEventListener("click", event => { if (event.target === workoutSheet) workoutSheet.close(); });
+  $("[data-close-workout]").addEventListener("click", () => workoutSheet.close());
+  // The day sheet may still be open underneath.
+  workoutSheet.addEventListener("close", () => { if (!$("dialog.sheet[open]")) document.body.classList.remove("sheet-open"); });
+}
 const health = $(".health-layout-root");
 if (health && $("#health-data")) {
   const days = JSON.parse($("#health-data").textContent);
@@ -582,23 +636,13 @@ if (health && $("#health-data")) {
         }
         card.append(list);
       }
-      for (const s of w.splits || []) {
-        const box = el("details", "workout-splits"), table = el("table", "splits-table");
-        box.open = !!s.open;
-        const head = el("tr"), body = el("tbody");
-        for (const c of s.columns) { const th = el("th", null, c); th.scope = "col"; head.append(th); }
-        for (const r of s.rows) {
-          const tr = el("tr", r.rest ? "rest" : null);
-          r.cells.forEach((c, i) => { const cell = el(i ? "td" : "th", null, c); if (!i) cell.scope = "row"; tr.append(cell); });
-          body.append(tr);
-        }
-        const thead = el("thead");
-        thead.append(head);
-        table.append(thead, body);
-        const scroll = el("div", "splits-scroll");
-        scroll.append(table);
-        box.append(el("summary", null, s.title), scroll);
-        card.append(box);
+      if (w.more) {
+        const more = el("button", "workout-more", w.more);
+        more.type = "button";
+        more.dataset.workout = JSON.stringify(w);
+        more.setAttribute("aria-haspopup", "dialog");
+        more.append(chevron());
+        card.append(more);
       }
       return card;
     });
