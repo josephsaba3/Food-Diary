@@ -379,6 +379,10 @@ a.wk-row:hover{background:var(--softer)}
 .workout-facts dd{margin:2px 0 0;display:flex;flex-direction:column;gap:1px;font-variant-numeric:tabular-nums}
 .workout-facts dd b{font-size:15px;font-weight:600}
 .workout-facts dd span{font-size:13px;color:var(--muted)}
+.workout-more{margin:10px 0 -6px;padding:0;min-height:44px;border:0;border-top:1px solid var(--line-soft);background:none;width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;font:inherit;font-size:14px;font-weight:600;color:var(--green);cursor:pointer;text-align:left}
+.workout-more svg{flex-shrink:0}
+#workout-body .workout-facts{margin:0}
+#workout-body .workout-splits{margin-top:0}
 .workout-splits{margin-top:12px;border-top:1px solid var(--line-soft)}
 .workout-splits summary{cursor:pointer;font-size:14px;font-weight:600;color:var(--green);min-height:44px;display:flex;align-items:center}
 .splits-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}

@@ -121,6 +121,13 @@
   </dialog>
   <script type="application/json" id="health-data">{{ v.client|tojson }}</script>
   {% endif %}
+  <dialog class="sheet" id="workout-sheet" aria-labelledby="workout-title">
+    <div class="sheet-inner">
+      <span class="sheet-grip" aria-hidden="true"></span>
+      <div class="sheet-head"><div><h2 id="workout-title"></h2><p id="workout-sub" class="sheet-sub"></p></div><button class="icon-btn" type="button" data-close-workout aria-label="Close workout">{{ icon('close') }}</button></div>
+      <div class="sheet-body" id="workout-body"></div>
+    </div>
+  </dialog>
   <p class="health-footer">From your Garmin{% if garmin.last_sync_at %} · last synced {{ garmin.last_sync_at|localtime }}{% endif %}</p>
 </main>
 {% endif %}

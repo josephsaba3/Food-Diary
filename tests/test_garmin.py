@@ -339,8 +339,10 @@ def test_swims_runs_and_rides_keep_their_detail_and_laps():
     card = health_view.workout_card(swim)
     facts = {f["label"]: (f["value"], f["sub"]) for f in card["facts"]}
     assert facts["Duration"] == ("20 min", "12 min swimming · 8 min rest")
-    assert facts["Distance"] == ("600 m", "2:02 /100 m") and facts["Lengths"] == ("24", "25 m pool")
-    assert facts["SWOLF"] == ("47", "Average per length") and facts["Strokes"] == ("410", "17.1 per length")
+    assert facts["Distance"] == ("600 m", "2:02 /100 m") and "Lengths" not in facts  # the card stays short
+    details = {f["label"]: (f["value"], f["sub"]) for f in card["details"]}
+    assert card["more"] == "Intervals and lengths" and details["Lengths"] == ("24", "25 m pool")
+    assert details["SWOLF"] == ("47", "Average per length") and details["Strokes"] == ("410", "17.1 per length")
     intervals, lengths = card["splits"]
     assert intervals["title"] == "Intervals (2)" and intervals["columns"] == ["", "Distance", "Time", "Pace", "Stroke", "SWOLF"]
     assert intervals["rows"][0]["cells"] == ["1", "300 m · 12 lengths", "6:00", "2:00 /100 m", "Freestyle", "47"]
@@ -352,8 +354,9 @@ def test_swims_runs_and_rides_keep_their_detail_and_laps():
                               "fastestSplit_5000": 1530.0, "fastestSplit_1609": 480.2, "avgStrideLength": 112.0})
     run["laps"] = summarize_laps(RUN_SPLITS, "running")
     card = health_view.workout_card(run)
-    facts = {f["label"]: (f["value"], f["sub"]) for f in card["facts"]}
-    assert facts["Fastest 1 km"] == ("4:51", "mile 8:00 · 5 km 25:30") and "Speed" not in facts
+    details = {f["label"]: (f["value"], f["sub"]) for f in card["details"]}
+    assert details["Fastest 1 km"] == ("4:51", "mile 8:00 · 5 km 25:30") and "Speed" not in details
+    assert details["Stride"] == ("1.12 m", "Average length") and card["more"] == "Splits and details"
     [splits] = card["splits"]
     assert splits["title"] == "Splits every km (7)" and splits["columns"] == ["Km", "Time", "Pace", "Heart rate", "Climb"]
     assert splits["rows"][1]["cells"] == ["2", "5:05", "5:05 /km", "151 bpm", "4 m"]
@@ -366,13 +369,15 @@ def test_swims_runs_and_rides_keep_their_detail_and_laps():
                                                for n in range(22)]}, "road_biking")
     card = health_view.workout_card(ride)
     facts = {f["label"]: (f["value"], f["sub"]) for f in card["facts"]}
-    assert facts["Speed"] == ("26.6 km/h avg", "47.2 max") and facts["Cadence"] == ("82 rpm", None)
-    assert facts["Power"] == ("160 W avg", "171 normalised")
+    details = {f["label"]: (f["value"], f["sub"]) for f in card["details"]}
+    assert facts["Power"] == ("160 W avg", None) and "Speed" not in facts
+    assert details["Speed"] == ("26.6 km/h avg", "47.2 max") and details["Cadence"] == ("82 rpm", None)
+    assert details["Normalised power"] == ("171 W", None)
     [splits] = card["splits"]
     assert splits["title"] == "Splits every 5 km (5)" and splits["columns"] == ["Km", "Time", "Speed", "Heart rate"]
     assert splits["rows"][0]["cells"] == ["5", "10:10", "29.5 km/h", "130 bpm"]
     assert splits["rows"][-1]["cells"] == ["22", "4:41", "25.6 km/h", "130 bpm"]
-    assert health_view.workout_card({"type": "strength_training"})["splits"] == []
+    assert health_view.workout_card({"type": "strength_training"})["more"] is None
 
 
 def test_sync_fetches_each_workouts_laps_once(client, app, account):
@@ -385,7 +390,9 @@ def test_sync_fetches_each_workouts_laps_once(client, app, account):
     assert [lap.get("distance_m") for lap in swim["laps"]] == [300, 0, 50]
     assert client.get("/api/garmin").json()["fifteen_minute_data"]["laps"]["result"] == "available"
     page = client.get(f"/health?start={day}&end={day}").text
-    assert "Intervals (2)" in page and '<th scope="row">Rest</th>' in page and "Lengths (14 × 25 m)" in page
+    # The laps open in a sheet from the card's button rather than filling the page.
+    assert 'class="workout-more"' in page and "Intervals and lengths" in page and 'id="workout-sheet"' in page
+    assert "Intervals (2)" in page and "splits-table" not in page
     assert "Workout laps" in client.get("/settings").text
     # Laps don't change once a workout is saved, so the next sync doesn't ask again.
     account.calls.clear()
@@ -406,7 +413,7 @@ def test_laps_come_from_the_garmin_account_when_the_personal_api_refuses(client,
     assert len(run["laps"]) == 7 and "splits" in signin.calls
     probe = client.get("/api/garmin").json()["fifteen_minute_data"]["laps"]
     assert probe["result"] == "available from your Garmin account" and len(probe["attempts"]) == 2
-    assert "Splits every km (7)" in client.get(f"/health?start={day}&end={day}").text
+    assert "Splits every km (7)" in client.get(f"/health?start={day}&end={day}").text  # in the card's sheet data
 
 
 def test_activity_pages_are_followed(client, account):
