@@ -9,6 +9,8 @@
   {% endfor %}
 </section>
 
+{% if sleep %}{% include "_sleep.html" %}{% endif %}
+
 <section class="health-section day-chart" id="timeline" data-day="{{ t.iso }}" data-start="{{ t.start }}" data-end="{{ t.end }}" aria-labelledby="day-heading">
   <h2 id="day-heading">Your day with meals</h2>
   <p class="section-sub">Waking hours ({{ t.window_label }}), every 15 minutes{% if not t.has_data %}. No 15-minute readings for this day yet{% if garmin_connected %}: sync to bring them in{% endif %}.{% endif %}</p>

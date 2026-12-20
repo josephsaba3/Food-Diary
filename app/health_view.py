@@ -291,10 +291,39 @@ def resolve_period(today, period=None, start=None, end=None):
         start = min(start, end)
         if (end - start).days + 1 > MAX_DAYS:
             start = end - timedelta(days=MAX_DAYS - 1)
-        key = str((end - start).days + 1) if end == today and (end - start).days + 1 in PERIODS else "custom"
+        key = str((end - start).days + 1) if (end - start).days + 1 in PERIODS else "custom"
         return start, end, key
     days = period if period in PERIODS else DEFAULT_PERIOD
     return today - timedelta(days=days - 1), today, str(days)
+
+
+def date_nav(start, end, today):
+    """Links to step the period shown back and forward by its own length, the date it ends on for the picker,
+    and the Day/Week/Month/90 days choices kept on that date."""
+    n = (end - start).days + 1
+
+    def link(a, b):
+        return f"/health?start={a.isoformat()}&end={b.isoformat()}"
+
+    later = None
+    if end < today:
+        b = min(end + timedelta(days=n), today)
+        later = link(b - timedelta(days=n - 1), b)
+    if end == today:
+        name = "Today"
+    elif end == today - timedelta(days=1):
+        name = "Yesterday"
+    else:
+        name = f"{end:%a} {end.day} {end:%b}" + (f" {end.year}" if end.year != today.year else "")
+    step = "day" if n == 1 else "week" if n == 7 else f"{n} days"
+    return {"n": n, "end": end.isoformat(), "max": today.isoformat(), "is_today": end == today,
+            "label": name if n == 1 else f"Up to {name[0].lower() + name[1:] if name in ('Today', 'Yesterday') else name}",
+            "prev": link(start - timedelta(days=n), end - timedelta(days=n)), "next": later,
+            "prev_label": f"Previous {step}", "next_label": f"Next {step}",
+            "today": f"/health?period={n}" if n in PERIODS else "/health",
+            "periods": [{"text": text, "current": n == days,
+                         "href": f"/health?period={days}" if end == today else link(end - timedelta(days=days - 1), end)}
+                        for days, text in ((1, "Day"), (7, "Week"), (30, "Month"), (90, "90 days"))]}
 
 
 def axis_labels(days, n):
@@ -330,6 +359,7 @@ def build(health_days, start, end, today):
             "bb_high": (s.get("body_battery") or {}).get("highest"),
             "bb_low": (s.get("body_battery") or {}).get("lowest"),
             "workout": workout_label(acts), "activities": acts, "summary": s, "intensity": intensity(s),
+            "sleep": _hm(((s.get("sleep") or {}).get("total_minutes"))) if (s.get("sleep") or {}).get("total_minutes") is not None else None,
             "synced_at": raw.get("synced_at"),
         })
     for x in days:
@@ -404,6 +434,9 @@ def build(health_days, start, end, today):
         rhr_hi = math.ceil((max(rhrs) + 4) / 5) * 5
     rhr_lines = [v for v in range((rhr_lo or 0) + 1, (rhr_hi or 0)) if v % 10 == 0] if rhrs else []
 
+    sleep_chart, sleep_cols = sleep_columns(days)
+    if not sleep_cols:
+        sleep_cols = [[] for _ in days]
     columns = []
     path, pen = [], False
     for i, x in enumerate(days):
@@ -427,6 +460,9 @@ def build(health_days, start, end, today):
         im = x["intensity"] if x["worn"] else None
         col["im_h"] = pct(im["total"], 0, im_top) if im else None
         col["im_vig_h"] = pct(2 * im["vigorous"], 0, im_top) if im and im["vigorous"] else None
+        col["sleep"] = sleep_cols[i]
+        if sleep_cols[i] and x["sleep"]:
+            col["aria"] = x["short"] + f", {x['sleep']} asleep" + ("" if x["worn"] else ", no other readings")
         columns.append(col)
 
     charts = {
@@ -438,6 +474,7 @@ def build(health_days, start, end, today):
         "im_note": im_note,
         "axis": axis_labels(days, n) if n else [],
         "dense": n > 45,
+        "sleep": sleep_chart,
     }
 
     # Daily log: newest first, runs of unworn days collapsed into one row.
@@ -470,7 +507,7 @@ def build(health_days, start, end, today):
     # Everything the browser needs to move the selection and fill the day sheet.
     client = [{"iso": x["iso"], "short": x["short"], "long": x["long"], "worn": x["worn"],
                "steps": x["steps"], "rhr": x["rhr"], "stress": x["stress"], "bb_high": x["bb_high"], "bb_low": x["bb_low"],
-               "workout": x["workout"], "summary": x["summary"], "activities": x["activities"],
+               "workout": x["workout"], "summary": x["summary"], "activities": x["activities"], "sleep": x["sleep"],
                "intensity": x["intensity"], "workouts": [workout_card(a) for a in x["activities"]],
                "synced_at": x["synced_at"]} for x in days]
 
@@ -937,3 +974,96 @@ def day_chart(day, slots, activities=(), meals=None, events=(), summary=None, no
             "windows": windows, "selected": selected["key"] if selected else None, "peak": peak,
             "tiles": day_tiles(summary), "details": watch_details(summary),
             "exercise": exercise(summary, activities, week, day), "window_label": f"{_clock(start)}–{_clock(end % DAY_MINUTES) if end < DAY_MINUTES else '24:00'}"}
+
+
+# ---- sleep ----------------------------------------------------------------------
+
+SLEEP_STAGES = (("deep", "Deep"), ("light", "Light"), ("rem", "REM"), ("awake", "Awake"))  # bottom of a bar to top
+SLEEP_ROWS = ("awake", "rem", "light", "deep")  # top of the stage timeline to bottom, as sleep deepens
+STAGE_NAMES = dict(SLEEP_STAGES)
+
+
+def sleep_stage_minutes(sleep):
+    """{stage: minutes} for the stages the night recorded (awake is time awake after falling asleep)."""
+    keys = {"deep": "deep_minutes", "light": "light_minutes", "rem": "rem_minutes", "awake": "awake_minutes"}
+    return {stage: sleep[key] for stage, key in keys.items() if isinstance(sleep.get(key), (int, float)) and sleep[key] > 0}
+
+
+def sleep_view(summary, detail=None):
+    """The night before a day: totals, each stage's share and, from Polar's hypnogram, the stages over time with
+    the heart rate while asleep on the same clock. detail is polar.night_detail(); None for Garmin's nights."""
+    sleep = (summary or {}).get("sleep") or {}
+    if sleep.get("total_minutes") is None and not (detail and detail["segments"]):
+        return None
+    stages = sleep_stage_minutes(sleep)
+    whole = sum(stages.values())
+    breakdown = [{"stage": key, "label": name, "minutes": stages[key], "text": _hm(round(stages[key])),
+                  "share": round(stages[key] / whole * 100), "width": stages[key] / whole * 100}
+                 for key, name in SLEEP_STAGES if key in stages]
+    out = {"total": _hm(sleep["total_minutes"]) if sleep.get("total_minutes") is not None else None,
+           "window": f"{sleep['start'][11:16]}–{sleep['end'][11:16]}" if sleep.get("start") and sleep.get("end") else None,
+           "source": "Polar" if sleep.get("source") == "polar" else "Garmin",
+           "score": sleep.get("score"), "charge": sleep.get("sleep_charge"),
+           "breakdown": breakdown, "chart": None}
+    if not detail or not detail["segments"]:
+        return out
+    length, begin = detail["length"], detail["begin"]
+
+    def clock(after):
+        minute = int(begin + after) % DAY_MINUTES
+        return f"{minute // 60:02d}:{minute % 60:02d}"
+
+    def at(after):
+        return after / length * 100
+
+    rows = []
+    for stage in SLEEP_ROWS:
+        segs = [{"left": at(seg["from"]), "width": max(0.4, at(seg["to"] - seg["from"])),
+                 "tip": f"{clock(seg['from'])}–{clock(seg['to'])} · {STAGE_NAMES[stage]} · {_hm(round(seg['to'] - seg['from']))}"}
+                for seg in detail["segments"] if seg["stage"] == stage]
+        rows.append({"stage": stage, "label": STAGE_NAMES[stage], "segments": segs,
+                     "minutes": _hm(round(sum(seg["to"] - seg["from"] for seg in detail["segments"] if seg["stage"] == stage)))})
+    # Hour marks: every hour on short nights, every two on long ones, plus the night's start and end.
+    step = 60 if length <= 300 else 120
+    first = (step - int(begin) % step) % step
+    ticks = [{"left": 0.0, "text": detail["start"], "align": "start"}]
+    for after in range(first, int(length) + 1, step):
+        if after >= step * 0.55 and length - after >= step * 0.55 and 12 < at(after) < 88:  # clear of the start and end labels
+            ticks.append({"left": at(after), "text": clock(after), "align": "center"})
+    ticks.append({"left": 100.0, "text": detail["end"], "align": "end"})
+    heart = None
+    if len(detail["heart"]) >= 2:
+        values = [bpm for _, bpm in detail["heart"]]
+        lo, hi = math.floor((min(values) - 3) / 5) * 5, math.ceil((max(values) + 3) / 5) * 5
+        path = " ".join(f"{'M' if i == 0 else 'L'}{after:.1f} {100 - pct(bpm, lo, hi):.1f}" for i, (after, bpm) in enumerate(detail["heart"]))
+        heart = {"path": path, "lo": lo, "hi": hi, "avg": sleep.get("avg_hr"), "lowest": sleep.get("lowest_hr") or min(values)}
+    table = [{"from": clock(seg["from"]), "to": clock(seg["to"]), "stage": STAGE_NAMES.get(seg["stage"], "Not recognised"),
+              "key": seg["stage"], "minutes": _hm(round(seg["to"] - seg["from"]))} for seg in detail["segments"]]
+    out["chart"] = {"rows": rows, "axis": ticks, "heart": heart, "length": length, "table": table,
+                    "unknown": any(seg["stage"] == "unknown" for seg in detail["segments"])}
+    return out
+
+
+def sleep_columns(days):
+    """Each night's stages as a stacked bar (deep at the bottom), on a shared scale of whole hours."""
+    nights = [sleep_stage_minutes((x["summary"] or {}).get("sleep") or {}) for x in days]
+    longest = max([sum(n.values()) for n in nights] + [0])
+    if not longest:
+        return None, []
+    top = max(480, math.ceil(longest * 1.03 / 60) * 60)
+    columns = []
+    for x, night in zip(days, nights):
+        bottom, parts = 0.0, []
+        for key, _ in SLEEP_STAGES:
+            if key in night:
+                height = pct(night[key], 0, top)
+                parts.append({"stage": key, "bottom": bottom, "height": height})
+                bottom += height
+        columns.append(parts)
+    asleep = [x["summary"]["sleep"]["total_minutes"] for x in days
+              if ((x["summary"] or {}).get("sleep") or {}).get("total_minutes") is not None]
+    chart = {"lines": [{"bottom": pct(h * 60, 0, top), "label": f"{h}h"} for h in range(2, top // 60 + 1, 2)],
+             "avg": pct(sum(asleep) / len(asleep), 0, top) if asleep else None,
+             "avg_text": _hm(round(sum(asleep) / len(asleep))) if asleep else None,
+             "nights": len(asleep)}
+    return chart, columns

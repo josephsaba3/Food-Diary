@@ -1,0 +1,51 @@
+{# The night before a day: stages over time (Polar's hypnogram), sleeping heart rate on the same clock, and each stage's share. #}
+{% set sl = sleep %}
+<section class="health-section sleep-night" id="sleep" aria-labelledby="sleep-heading">
+  <div class="section-title"><h2 id="sleep-heading">Sleep</h2>{% if sl.total %}<span class="sleep-total">{{ sl.total }} <small>asleep</small></span>{% endif %}</div>
+  <p class="section-sub">{{ [sl.window, 'score ' ~ sl.score if sl.score is not none else none, 'sleep charge ' ~ sl.charge if sl.charge else none, 'from your ' ~ sl.source]|select|join(' · ') }}</p>
+  {% set ch = sl.chart %}
+  {% if ch %}
+  <div class="hypno">
+    <p class="sleep-readout" aria-live="polite">Point at or tap a stage to read it.</p>
+    <div class="hypno-grid" role="img" aria-label="Sleep stages through the night: {% for r in ch.rows %}{{ r.label }} {{ r.minutes }}{{ ', ' if not loop.last }}{% endfor %}">
+      {% for r in ch.rows %}
+      <div class="hypno-row">
+        <span class="hypno-label">{{ r.label }}</span>
+        <div class="hypno-track">{% for g in r.segments %}<span class="sseg s-{{ r.stage }}" data-tip="{{ g.tip }}" data-pos="left:{{ '%.3f'|format(g.left) }}%;width:{{ '%.3f'|format(g.width) }}%"></span>{% endfor %}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% if ch.heart %}
+    <div class="hypno-row hypno-hr">
+      <span class="hypno-label">Heart rate{% if ch.heart.avg %}<small>avg {{ ch.heart.avg }}</small>{% endif %}<small>low {{ ch.heart.lowest }}</small></span>
+      <div class="hypno-track hr-track">
+        <div class="gl" data-pos="bottom:100%"><span>{{ ch.heart.hi }}</span></div><div class="gl" data-pos="bottom:0%"><span>{{ ch.heart.lo }}</span></div>
+        <svg viewBox="0 0 {{ ch.length }} 100" preserveAspectRatio="none" aria-hidden="true"><path d="{{ ch.heart.path }}"/></svg>
+      </div>
+    </div>
+    {% endif %}
+    <div class="hypno-axis"><span class="hypno-label"></span><div class="xl" aria-hidden="true">{% for l in ch.axis %}<span class="align-{{ l.align }}" data-pos="left:{{ '%.2f'|format(l.left) }}%">{{ l.text }}</span>{% endfor %}</div></div>
+  </div>
+  {% endif %}
+  {% if sl.breakdown %}
+  <div class="stage-share" role="img" aria-label="Time in each stage: {% for b in sl.breakdown %}{{ b.label }} {{ b.text }}, {{ b.share }}%{{ '; ' if not loop.last }}{% endfor %}">
+    {% for b in sl.breakdown %}<i class="s-{{ b.stage }}" data-pos="width:{{ '%.2f'|format(b.width) }}%"></i>{% endfor %}
+  </div>
+  <ul class="stage-list">
+    {% for b in sl.breakdown %}<li><i class="swatch s-{{ b.stage }}" aria-hidden="true"></i><span>{{ b.label }}</span><b>{{ b.text }}</b><small>{{ b.share }}%</small></li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% if not ch %}<p class="hint">{% if sl.source == 'Polar' %}Polar didn’t share the stage timeline for this night.{% else %}Stage-by-stage timing comes from Polar; Garmin’s nights show totals only.{% endif %}</p>{% endif %}
+  {% if ch %}
+  <details class="slot-details">
+    <summary>Every stage</summary>
+    <div class="table-wrap">
+      <table class="log-table slot-table">
+        <thead><tr><th scope="col">From</th><th scope="col">To</th><th scope="col">Stage</th><th scope="col">Length</th></tr></thead>
+        <tbody>{% for r in ch.table %}<tr><td>{{ r.from }}</td><td>{{ r.to }}</td><td><i class="swatch s-{{ r.key }}" aria-hidden="true"></i> {{ r.stage }}</td><td>{{ r.minutes }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% if ch.unknown %}<p class="hint">“Not recognised” is time Polar couldn’t score, often from loose skin contact.</p>{% endif %}
+  </details>
+  {% endif %}
+</section>
