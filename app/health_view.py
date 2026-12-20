@@ -69,11 +69,30 @@ def workout_card(a):
     def add(label, value, sub=None):
         facts.append({"label": label, "value": value, "sub": sub})
 
+    kind_key = a.get("type") or ""
+    swim, cycling = "swim" in kind_key, any(w in kind_key for w in ("cycling", "biking", "ride"))
     duration, moving = a.get("duration_minutes"), a.get("moving_minutes")
     if duration:
-        add("Duration", _span(duration), f"{_span(moving)} moving" if moving and abs(moving - duration) >= 1 else None)
+        resting = moving and abs(moving - duration) >= 1
+        add("Duration", _span(duration), (f"{_span(moving)} swimming · {_span(duration - moving)} rest" if swim else
+                                          f"{_span(moving)} moving") if resting else None)
     if a.get("distance_km"):
-        add("Distance", f"{a['distance_km']:g} km", a.get("pace"))
+        distance = f"{round(a['distance_km'] * 1000):,} m" if swim else f"{a['distance_km']:g} km"
+        add("Distance", distance, a.get("pace"))
+    if a.get("lengths"):
+        add("Lengths", fmt(a["lengths"]), f"{a['pool_length_m']:g} m pool" if a.get("pool_length_m") else None)
+    if a.get("swolf"):
+        add("SWOLF", str(a["swolf"]), "Average per length")
+    if a.get("strokes") or a.get("strokes_per_length"):
+        per = f"{a['strokes_per_length']:g} per length" if a.get("strokes_per_length") else None
+        add("Strokes", fmt(a["strokes"]) if a.get("strokes") else per, per if a.get("strokes") else None)
+    if a.get("avg_speed_kmh") and (cycling or not a.get("pace")):
+        add("Speed", f"{a['avg_speed_kmh']:g} km/h avg", f"{a['max_speed_kmh']:g} max" if a.get("max_speed_kmh") else None)
+    fastest = a.get("fastest") or {}
+    if fastest:
+        picks = sorted(fastest.items(), key=lambda kv: int(kv[0]))
+        named = [f"{_distance_name(int(m))} {clock(sec)}" for m, sec in picks]
+        add("Fastest " + _distance_name(int(picks[0][0])), clock(picks[0][1]), " · ".join(named[1:]) or None)
     if a.get("avg_hr"):
         add("Heart rate", f"{a['avg_hr']} bpm avg", f"{a['max_hr']} max" if a.get("max_hr") else None)
     if a.get("calories"):
@@ -88,9 +107,15 @@ def workout_card(a):
     if a.get("elevation_gain_m"):
         add("Elevation gain", f"{fmt(a['elevation_gain_m'])} m")
     if a.get("avg_cadence"):
-        add("Cadence", f"{a['avg_cadence']} steps/min")
+        add("Cadence", f"{a['avg_cadence']} steps/min", f"{a['stride_m']:g} m stride" if a.get("stride_m") else None)
+    if a.get("bike_cadence"):
+        add("Cadence", f"{a['bike_cadence']} rpm")
+    if a.get("swim_cadence"):
+        add("Stroke rate", f"{a['swim_cadence']} /min")
     if a.get("avg_power"):
-        add("Power", f"{a['avg_power']} W avg")
+        extra = [f"{a['normalized_power']} normalised" if a.get("normalized_power") else None,
+                 f"{a['max_power']} max" if a.get("max_power") else None]
+        add("Power", f"{a['avg_power']} W avg", " · ".join(x for x in extra if x) or None)
     if a.get("steps"):
         add("Steps", fmt(a["steps"]))
     if a.get("sets"):
@@ -105,7 +130,128 @@ def workout_card(a):
         when = f"{start}–{end // 60:02d}:{end % 60:02d}"
     kind = _label(a.get("type"))
     name = a.get("name") or kind or "Workout"
-    return {"name": name, "kind": kind if kind and kind.lower() not in name.lower() else None, "when": when or None, "facts": facts}
+    return {"name": name, "kind": kind if kind and kind.lower() not in name.lower() else None, "when": when or None,
+            "facts": facts, "splits": lap_tables(a)}
+
+
+def clock(seconds):
+    """Seconds as m:ss, or h:mm:ss from an hour."""
+    seconds = round(seconds)
+    hours, rest = divmod(seconds, 3600)
+    return f"{hours}:{rest // 60:02d}:{rest % 60:02d}" if hours else f"{rest // 60}:{rest % 60:02d}"
+
+
+def _distance_name(metres):
+    names = {1609: "mile", 21098: "half marathon", 42195: "marathon"}
+    return names.get(metres) or (f"{metres / 1000:g} km" if metres >= 1000 else f"{metres} m")
+
+
+def _km(metres):
+    return f"{metres / 1000:.2f}".rstrip("0").rstrip(".")
+
+
+def merge_laps(laps, size):
+    """Join consecutive laps in groups of `size` (five 1 km laps into one 5 km split), weighting heart rate by time."""
+    out = []
+    for i in range(0, len(laps), size):
+        group = laps[i:i + size]
+        seconds = sum(l.get("seconds") or 0 for l in group)
+        distance = sum(l.get("distance_m") or 0 for l in group)
+        timed = [(l["avg_hr"], l.get("seconds") or 0) for l in group if l.get("avg_hr")]
+        weight = sum(t for _, t in timed)
+        out.append({k: v for k, v in {
+            "distance_m": distance, "seconds": seconds,
+            "avg_hr": round(sum(h * t for h, t in timed) / weight) if weight else None,
+            "max_hr": max((l["max_hr"] for l in group if l.get("max_hr")), default=None),
+            "elevation_gain_m": sum(l.get("elevation_gain_m") or 0 for l in group) if any(l.get("elevation_gain_m") for l in group) else None,
+            "avg_speed_kmh": round(distance / seconds * 3.6, 1) if distance and seconds else None,
+            "cadence": None, "power": None}.items() if v is not None})
+    return out
+
+
+def lap_tables(a):
+    """Tables for one workout's laps, as Garmin recorded them: a run's splits (each km by default), a ride's
+    (each 5 km by default; 1 km laps on a ride of 20 km or more are joined into 5 km), a swim's intervals and lengths."""
+    laps = [l for l in a.get("laps") or [] if isinstance(l, dict)]
+    kind = a.get("type") or ""
+    if "swim" in kind:
+        return _swim_tables(laps, a.get("pool_length_m"))
+    moving = [l for l in laps if not l.get("rest") and l.get("distance_m")]
+    if len(moving) < 2:
+        return []
+    cycling = any(w in kind for w in ("cycling", "biking", "ride"))
+    title = "Laps"
+    usual = sorted(l["distance_m"] for l in moving)[len(moving) // 2]
+    if cycling and 950 <= usual <= 1050 and sum(l["distance_m"] for l in moving) >= 20000:
+        moving, title = merge_laps(moving, 5), "Splits every 5 km"
+    elif 950 <= usual <= 1050:
+        title = "Splits every km"
+    elif 4900 <= usual <= 5100:
+        title = "Splits every 5 km"
+    show = {key: any(l.get(key) for l in moving) for key in ("avg_hr", "elevation_gain_m", "power", "cadence")}
+    columns = ["Km", "Time", "Speed" if cycling else "Pace"] + [label for key, label in (
+        ("avg_hr", "Heart rate"), ("elevation_gain_m", "Climb"), ("power", "Power"), ("cadence", "Cadence")) if show[key]]
+    rows, total = [], 0
+    for lap in moving:
+        total += lap["distance_m"]
+        seconds = lap.get("seconds")
+        if cycling:
+            speed = lap.get("avg_speed_kmh") or (round(lap["distance_m"] / seconds * 3.6, 1) if seconds else None)
+            rate = f"{speed:g} km/h" if speed else "–"
+        else:
+            rate = f"{clock(seconds / (lap['distance_m'] / 1000))} /km" if seconds else "–"
+        cells = [_km(total), clock(seconds) if seconds else "–", rate]
+        cells += [(f"{lap['avg_hr']} bpm" if lap.get("avg_hr") else "–") if key == "avg_hr" else
+                  (f"{lap['elevation_gain_m']} m" if lap.get("elevation_gain_m") else "–") if key == "elevation_gain_m" else
+                  (f"{lap['power']} W" if lap.get("power") else "–") if key == "power" else
+                  (f"{lap['cadence']}" if lap.get("cadence") else "–")
+                  for key in ("avg_hr", "elevation_gain_m", "power", "cadence") if show[key]]
+        rows.append({"cells": cells})
+    return [{"title": f"{title} ({len(rows)})", "columns": columns, "rows": rows, "open": True}]
+
+
+def _swim_tables(laps, pool):
+    if not laps:
+        return []
+    tables = []
+    active = [l for l in laps if not l.get("rest")]
+    if len(laps) >= 2:
+        stroke, swolf = any(l.get("stroke") for l in active), any(l.get("swolf") for l in active)
+        rows, number = [], 0
+        for lap in laps:
+            seconds, distance = lap.get("seconds"), lap.get("distance_m") or 0
+            if lap.get("rest"):
+                rows.append({"cells": ["Rest", "", clock(seconds) if seconds else "–", ""] + [""] * (stroke + swolf), "rest": True})
+                continue
+            number += 1
+            lengths = lap.get("lengths")
+            cells = [str(number), f"{distance:g} m" + (f" · {lengths} {'length' if lengths == 1 else 'lengths'}" if lengths else ""),
+                     clock(seconds) if seconds else "–",
+                     f"{clock(seconds / (distance / 100))} /100 m" if seconds and distance else "–"]
+            cells += [_swim_stroke(lap.get("stroke"))] if stroke else []
+            cells += [str(lap["swolf"]) if lap.get("swolf") else "–"] if swolf else []
+            rows.append({"cells": cells})
+        tables.append({"title": f"Intervals ({len(active)})", "columns": ["", "Distance", "Time", "Pace"] +
+                       (["Stroke"] if stroke else []) + (["SWOLF"] if swolf else []), "rows": rows, "open": True})
+    lengths = [x for l in active for x in l.get("length_list") or []]
+    if lengths:
+        stroke, swolf = any(x.get("stroke") for x in lengths), any(x.get("swolf") for x in lengths)
+        rows = []
+        for i, x in enumerate(lengths, start=1):
+            cells = [str(i), clock(x["seconds"]) if x.get("seconds") else "–", str(x["strokes"]) if x.get("strokes") else "–"]
+            cells += [_swim_stroke(x.get("stroke"))] if stroke else []
+            cells += [str(x["swolf"]) if x.get("swolf") else "–"] if swolf else []
+            rows.append({"cells": cells})
+        tables.append({"title": f"Lengths ({len(lengths)}" + (f" × {pool:g} m)" if pool else ")"),
+                       "columns": ["Length", "Time", "Strokes"] + (["Stroke"] if stroke else []) + (["SWOLF"] if swolf else []),
+                       "rows": rows, "open": not tables})
+    return tables
+
+
+def _swim_stroke(stroke):
+    names = {"freestyle": "Freestyle", "backstroke": "Backstroke", "breaststroke": "Breaststroke", "butterfly": "Butterfly",
+             "drill": "Drill", "mixed": "Mixed", "im": "Individual medley"}
+    return names.get(stroke or "", _label(stroke) or "–")
 
 
 def _span(minutes):

@@ -34,10 +34,10 @@
       {% endif %}
       <p id="garmin-account-status" role="status" class="small"></p>
     </div>
-    <details class="token-details" id="garmin-detail-check"><summary>15-minute data from Garmin</summary>
-      <p class="small muted">What Garmin answered when the diary first fetched each kind of 15-minute data since the server last started. Only the shape of each answer is shown.</p>
+    <details class="token-details" id="garmin-detail-check"><summary>Detailed data from Garmin</summary>
+      <p class="small muted">What Garmin answered when the diary first fetched each kind of 15-minute data, and each workout’s laps, since the server last started. Only the shape of each answer is shown.</p>
       <dl class="detail-check small">
-        {% for kind, label in (("steps", "Steps"), ("stress", "Stress levels"), ("body_battery", "Body Battery")) %}
+        {% for kind, label in (("steps", "Steps"), ("stress", "Stress levels"), ("body_battery", "Body Battery"), ("laps", "Workout laps")) %}
         {% set probe = garmin.fifteen_minute_data[kind] %}
         <dt>{{ label }}</dt><dd><strong>{{ probe.result|capitalize }}</strong>{% for a in probe.attempts or [] %}<br><code>{{ a.request }}</code> → {{ a.answer }}{% endfor %}</dd>
         {% endfor %}

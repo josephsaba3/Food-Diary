@@ -582,6 +582,24 @@ if (health && $("#health-data")) {
         }
         card.append(list);
       }
+      for (const s of w.splits || []) {
+        const box = el("details", "workout-splits"), table = el("table", "splits-table");
+        box.open = !!s.open;
+        const head = el("tr"), body = el("tbody");
+        for (const c of s.columns) { const th = el("th", null, c); th.scope = "col"; head.append(th); }
+        for (const r of s.rows) {
+          const tr = el("tr", r.rest ? "rest" : null);
+          r.cells.forEach((c, i) => { const cell = el(i ? "td" : "th", null, c); if (!i) cell.scope = "row"; tr.append(cell); });
+          body.append(tr);
+        }
+        const thead = el("thead");
+        thead.append(head);
+        table.append(thead, body);
+        const scroll = el("div", "splits-scroll");
+        scroll.append(table);
+        box.append(el("summary", null, s.title), scroll);
+        card.append(box);
+      }
       return card;
     });
   }

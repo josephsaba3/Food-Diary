@@ -379,6 +379,15 @@ a.wk-row:hover{background:var(--softer)}
 .workout-facts dd{margin:2px 0 0;display:flex;flex-direction:column;gap:1px;font-variant-numeric:tabular-nums}
 .workout-facts dd b{font-size:15px;font-weight:600}
 .workout-facts dd span{font-size:13px;color:var(--muted)}
+.workout-splits{margin-top:12px;border-top:1px solid var(--line-soft)}
+.workout-splits summary{cursor:pointer;font-size:14px;font-weight:600;color:var(--green);min-height:44px;display:flex;align-items:center}
+.splits-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.splits-table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.splits-table th,.splits-table td{padding:7px 12px 7px 0;text-align:left;border-bottom:1px solid var(--line-soft)}
+.splits-table thead th{font-size:12px;font-weight:600;color:var(--muted)}
+.splits-table tbody th{font-weight:600}
+.splits-table tr:last-child>*{border-bottom:0}
+.splits-table tr.rest>*{color:var(--muted);font-style:italic}
 .workout-none{margin-top:12px}
 .sheet-workouts:empty{display:none}
 .sheet-workouts .workout-card{margin-top:0;margin-bottom:8px}
