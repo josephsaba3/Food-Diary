@@ -423,6 +423,21 @@ $("#garmin-disconnect")?.addEventListener("click", event => {
   if (!confirm("Unlink Garmin? Health data already synced stays in your diary.")) return;
   garminPost("/api/garmin/disconnect", {}, event.target, () => location.reload());
 });
+async function polarPost(url, button, done) {
+  const status = $("#polar-status");
+  if (button) button.disabled = true;
+  status.textContent = "Talking to Polar…";
+  try { done(await api(url, {method:"POST", body:"{}"})); }
+  catch (error) { status.textContent = error.message; }
+  finally { if (button) button.disabled = false; }
+}
+$("#polar-sync")?.addEventListener("click", event => polarPost("/api/polar/sync", event.currentTarget, result => {
+  $("#polar-status").textContent = `${result.nights_synced} ${result.nights_synced === 1 ? "night" : "nights"} synced${result.warnings?.length ? ` (${result.warnings.join("; ")})` : ""}.`;
+}));
+$("#polar-disconnect")?.addEventListener("click", event => {
+  if (!confirm("Unlink Polar? Sleep already synced stays in your diary.")) return;
+  polarPost("/api/polar/disconnect", event.currentTarget, () => location.reload());
+});
 $("#garmin-sync")?.addEventListener("click", async event => {
   const button = event.currentTarget, day = button.dataset.day;
   button.disabled = true; button.lastChild.textContent = "Syncing…";
@@ -609,8 +624,11 @@ if (health && $("#health-data")) {
     if (hr?.resting != null) out.push(tile("Resting heart rate", hr.resting, "bpm", join([hr.min != null ? `Range ${hr.min}–${hr.max}` : "", hr.resting_7_day_avg ? `7-day ${hr.resting_7_day_avg}` : ""])));
     if (stress?.average != null) out.push(tile("Stress", stress.average, "avg", join([stress.max != null ? `Peak ${stress.max}` : "", stress.high_minutes ? `${hm(stress.high_minutes)} high` : ""])));
     if (bb?.highest != null) out.push(tile("Body Battery", bb.highest, "high", join([bb.lowest != null ? `Low ${bb.lowest}` : "", bb.charged != null ? `+${bb.charged} / −${bb.drained ?? 0}` : ""])));
-    if (s.sleep?.total_minutes != null) out.push(tile("Sleep", hm(s.sleep.total_minutes), null, join([s.sleep.score != null ? `Score ${s.sleep.score}` : "", label(s.sleep.quality)])));
-    if (s.hrv?.last_night_avg != null) out.push(tile("Overnight HRV", s.hrv.last_night_avg, "ms", label(s.hrv.status)));
+    const polar = s.sleep?.source === "polar", rc = s.nightly_recharge;
+    if (s.sleep?.total_minutes != null) out.push(tile("Sleep", hm(s.sleep.total_minutes), null, join([s.sleep.score != null ? `Score ${s.sleep.score}` : "", label(s.sleep.quality), polar ? "Polar" : ""])));
+    if (s.hrv?.last_night_avg != null) out.push(tile("Overnight HRV", s.hrv.last_night_avg, "ms", s.hrv.source === "polar" ? "Polar" : label(s.hrv.status)));
+    if (s.sleep?.avg_hr != null) out.push(tile("Sleeping heart rate", s.sleep.avg_hr, "bpm", join([s.sleep.lowest_hr ? `Lowest ${s.sleep.lowest_hr}` : "", polar ? "Polar" : ""])));
+    if (rc?.status) out.push(tile("Nightly Recharge", rc.status.charAt(0).toUpperCase() + rc.status.slice(1), null, join([rc.ans_charge != null ? `ANS ${rc.ans_charge > 0 ? "+" : ""}${rc.ans_charge}` : "", "Polar"])));
     if (cal?.active != null) out.push(tile("Active calories", fmt(cal.active), null, cal.total != null ? `${fmt(cal.total)} total` : ""));
     if (im) out.push(tile("Intensity minutes", im.total, null, `${im.moderate} moderate · ${im.vigorous} vigorous ×2`));
     if (s.respiration?.waking_avg != null) out.push(tile("Breathing", Math.round(s.respiration.waking_avg), "/min", "Awake average"));
@@ -674,10 +692,21 @@ if (health && $("#health-data")) {
   document.querySelectorAll("[data-open-day]").forEach(link => link.addEventListener("click", event => { event.preventDefault(); openSheet(Number(link.dataset.openDay)); }));
   $("#show-all-days")?.addEventListener("click", event => { $(".log-section").classList.add("show-more"); event.target.hidden = true; });
 }
-document.querySelectorAll("[data-health-sync]").forEach(button => button.addEventListener("click", () => {
+document.querySelectorAll("[data-health-sync]").forEach(button => button.addEventListener("click", async () => {
   const layout = $(".health-layout-root"), status = $("#health-sync-status"), alert = $("#health-alert");
   const buttons = document.querySelectorAll("[data-health-sync]");
   buttons.forEach(b => b.disabled = true); alert.hidden = true;
+  if (button.dataset.polar === "1") {
+    // Polar first (one quick request for its recent nights), then Garmin's days for the period shown.
+    status.textContent = "Syncing sleep from Polar…";
+    try { await api("/api/polar/sync", {method:"POST", body:"{}"}); }
+    catch (error) { alert.textContent = error.message; alert.hidden = false; }
+    if (button.dataset.garmin !== "1") {
+      if (alert.hidden) { status.textContent = "Synced. Updating…"; location.reload(); }
+      else { status.textContent = ""; buttons.forEach(b => b.disabled = false); }
+      return;
+    }
+  }
   startHistory({start: layout.dataset.start, end: layout.dataset.end}, null, status, job => {
     if (job.error) {
       alert.textContent = /limiting/.test(job.error) ? `${job.error} Your saved days still show below.` : job.error;
@@ -689,7 +718,7 @@ document.querySelectorAll("[data-health-sync]").forEach(button => button.addEven
     location.reload();
   }).finally(() => { if (alert.hidden) buttons.forEach(b => b.disabled = false); });
 }));
-if ($(".health-layout-root") && $("[data-health-sync]")) {
+if ($(".health-layout-root") && $("[data-health-sync][data-garmin='1']")) {
   // Pick up a download started elsewhere (Settings, or another tab).
   api("/api/garmin/history").then(job => { if (job.state === "running") watchHistory($("#health-sync-status"), () => location.reload()); }).catch(() => {});
 }

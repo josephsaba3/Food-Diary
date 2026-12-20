@@ -776,18 +776,34 @@ def day_tiles(summary):
 
 
 def watch_details(summary):
-    """The rest of the day's Garmin summary as short rows: sleep, HRV, calories, breathing, SpO2."""
+    """The rest of the day's summary as short rows: sleep, HRV, sleeping heart rate and Nightly Recharge (from Polar
+    when it has the night), calories, breathing, SpO2."""
     s = summary or {}
     sleep, hrv, cal = s.get("sleep") or {}, s.get("hrv") or {}, s.get("calories") or {}
     hm = lambda m: f"{int(m) // 60}h {int(m) % 60:02d}m"
     label = lambda v: str(v or "").replace("_", " ").capitalize()
     rows = []
+    from_polar = sleep.get("source") == "polar"
     if sleep.get("total_minutes") is not None:
         extra = [f"score {sleep['score']}" if sleep.get("score") is not None else None, label(sleep.get("quality")).lower() or None,
-                 f"{sleep['start'][11:]}–{sleep['end'][11:]}" if sleep.get("start") and sleep.get("end") else None]
+                 f"sleep charge {sleep['sleep_charge']}" if sleep.get("sleep_charge") else None,
+                 f"{sleep['start'][11:]}–{sleep['end'][11:]}" if sleep.get("start") and sleep.get("end") else None,
+                 "Polar" if from_polar else None]
         rows.append({"label": "Sleep", "value": hm(sleep["total_minutes"]), "sub": " · ".join(x for x in extra if x)})
     if hrv.get("last_night_avg") is not None:
-        rows.append({"label": "Overnight HRV", "value": f"{hrv['last_night_avg']} ms", "sub": label(hrv.get("status"))})
+        rows.append({"label": "Overnight HRV", "value": f"{hrv['last_night_avg']} ms",
+                     "sub": "Polar" if hrv.get("source") == "polar" else label(hrv.get("status"))})
+    if sleep.get("avg_hr") is not None:
+        rows.append({"label": "Sleeping heart rate", "value": f"{sleep['avg_hr']} bpm",
+                     "sub": " · ".join(x for x in (f"lowest {sleep['lowest_hr']}" if sleep.get("lowest_hr") else None,
+                                                   "Polar" if from_polar else None) if x)})
+    recharge = s.get("nightly_recharge") or {}
+    if recharge.get("status"):
+        charge = recharge.get("ans_charge")
+        extra = [f"ANS charge {charge:+g}" if charge is not None else None,
+                 f"{recharge['ans_charge_status']}" if recharge.get("ans_charge_status") else None, "Polar"]
+        rows.append({"label": "Nightly Recharge", "value": recharge["status"][:1].upper() + recharge["status"][1:],
+                     "sub": " · ".join(x for x in extra if x)})
     if cal.get("active") is not None:
         rows.append({"label": "Active calories", "value": f"{round(cal['active']):,}", "sub": f"{round(cal['total']):,} total" if cal.get("total") else ""})
     if (s.get("respiration") or {}).get("waking_avg") is not None:

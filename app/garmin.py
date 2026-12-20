@@ -21,6 +21,7 @@ import requests
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import delete, func, select
 
+from . import polar
 from .models import AuthRecord, GarminAccount, HealthActivity, HealthDay, HealthTimeline, utcnow
 
 BASE_URL = os.getenv("GARMIN_PERSONAL_API_BASE_URL", "https://personal.connectapi.garmin.com").rstrip("/")
@@ -522,18 +523,25 @@ def activities_between(session, start, end):
 
 
 def health_day(session, day, include_raw=False):
+    """A day's Garmin summary with the night before it from Polar, when Polar has it (see polar.overlay)."""
     row = session.get(HealthDay, day)
+    night = polar.nights_between(session, day, day).get(day)
     result = {"date": day.isoformat(), "synced": row is not None,
               "synced_at": row.synced_at.isoformat() if row else None,
-              "summary": json.loads(row.summary) if row else {},
+              "summary": polar.overlay(json.loads(row.summary) if row else {}, night),
               "activities": activities_between(session, day, day)}
+    if night:
+        result["polar_night"] = True
     if include_raw:
         result["raw"] = json.loads(row.raw) if row and row.raw else {}
+        if night:
+            result["raw_polar"] = polar.raw_night(session, day)
     return result
 
 
 def health_range(session, start, end):
     rows = {r.day: r for r in session.scalars(select(HealthDay).where(HealthDay.day >= start, HealthDay.day <= end))}
+    nights = polar.nights_between(session, start, end)
     activities = {}
     for activity in activities_between(session, start, end):
         activities.setdefault(activity.get("date"), []).append(activity)
@@ -541,10 +549,13 @@ def health_range(session, start, end):
     for offset in range((end - start).days + 1):
         day = start + timedelta(days=offset)
         row = rows.get(day)
-        days.append({"date": day.isoformat(), "synced": row is not None,
-                     "synced_at": row.synced_at.isoformat() if row else None,
-                     "summary": json.loads(row.summary) if row else {},
-                     "activities": activities.get(day.isoformat(), [])})
+        entry = {"date": day.isoformat(), "synced": row is not None,
+                 "synced_at": row.synced_at.isoformat() if row else None,
+                 "summary": polar.overlay(json.loads(row.summary) if row else {}, nights.get(day)),
+                 "activities": activities.get(day.isoformat(), [])}
+        if day in nights:
+            entry["polar_night"] = True
+        days.append(entry)
     return days
 
 

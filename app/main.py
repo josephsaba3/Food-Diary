@@ -1,7 +1,9 @@
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
+import secrets
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -22,6 +24,7 @@ from .config import Settings
 from .database import make_engine, session_factory
 from .importing import ImportBundle, import_bundle
 from .garmin import GarminError, GarminLink
+from .polar import PolarError, PolarLink
 from .mcp_server import build_mcp
 from .models import AuthRecord
 from .oauth import MCPAuthorization, OAuth
@@ -34,7 +37,7 @@ ROOT = Path(__file__).parent
 log = logging.getLogger("food_diary.garmin")
 
 
-def create_app(settings=None, garmin_http=None, push_http=None):
+def create_app(settings=None, garmin_http=None, push_http=None, polar_http=None):
     settings = settings or Settings.from_env()
     engine = make_engine(settings.database_url)
     sessions = session_factory(engine)
@@ -45,6 +48,7 @@ def create_app(settings=None, garmin_http=None, push_http=None):
                                       for name in ("app.css", "app.js")}
     oauth = OAuth(settings, sessions, security, templates)
     link = GarminLink(settings, sessions, garmin_http)
+    polar = PolarLink(settings, sessions, polar_http)
     push = Push(settings, sessions, push_http)
     templates.env.filters["hm"] = lambda minutes: f"{int(minutes) // 60}h {int(minutes) % 60:02d}m" if minutes is not None else ""
     templates.env.filters["localtime"] = lambda iso: datetime.fromisoformat(iso).astimezone(ZoneInfo(settings.timezone)).strftime("%d %b, %-I:%M %p").lstrip("0") if iso else ""
@@ -53,7 +57,7 @@ def create_app(settings=None, garmin_http=None, push_http=None):
     templates.env.globals["timedelta_7"] = timedelta(days=7)
     templates.env.globals["days_ago"] = {n: timedelta(days=n - 1) for n in (7, 14, 28)}
     templates.env.globals["water_label"] = pages.water_label
-    mcp = build_mcp(settings, sessions, link)
+    mcp = build_mcp(settings, sessions, link, polar)
     mcp_app = mcp.streamable_http_app()
 
     async def garmin_auto_sync():
@@ -67,6 +71,17 @@ def create_app(settings=None, garmin_http=None, push_http=None):
             except Exception as error:  # never let a Garmin hiccup stop the loop
                 log.warning("Automatic Garmin sync failed: %s", error)
             await asyncio.sleep(settings.garmin_sync_hours * 3600)
+
+    async def polar_auto_sync():
+        # Bring in last night's sleep and Nightly Recharge once the Polar watch has synced with Polar Flow.
+        await asyncio.sleep(45)
+        while True:
+            try:
+                if await asyncio.to_thread(polar.connected):
+                    await asyncio.to_thread(polar.sync)
+            except Exception as error:  # never let a Polar hiccup stop the loop
+                logging.getLogger("food_diary.polar").warning("Automatic Polar sync failed: %s", error)
+            await asyncio.sleep(settings.polar_sync_hours * 3600)
 
     def check_stress_now(sync=True):
         """Bring today in from Garmin (unless a sync is already running) and alert on a new high-stress stretch."""
@@ -96,6 +111,8 @@ def create_app(settings=None, garmin_http=None, push_http=None):
         tasks = [asyncio.create_task(garmin_auto_sync())] if settings.garmin_sync_hours > 0 else []
         if settings.stress_check_minutes > 0:
             tasks.append(asyncio.create_task(stress_watch()))
+        if settings.polar_sync_hours > 0 and polar.configured():
+            tasks.append(asyncio.create_task(polar_auto_sync()))
         async with mcp.session_manager.run():
             yield
         for task in tasks:
@@ -104,7 +121,7 @@ def create_app(settings=None, garmin_http=None, push_http=None):
 
     app = FastAPI(title="Food diary", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.sessions, app.state.engine, app.state.oauth, app.state.garmin = sessions, engine, oauth, link
-    app.state.push, app.state.check_stress = push, check_stress_now
+    app.state.push, app.state.check_stress, app.state.polar = push, check_stress_now, polar
     app.add_middleware(SessionMiddleware, secret_key=settings.session_secret, session_cookie="food_diary",
         max_age=30 * 86400, same_site="lax", https_only=settings.production)
 
@@ -132,6 +149,10 @@ def create_app(settings=None, garmin_http=None, push_http=None):
 
     @app.exception_handler(GarminError)
     async def garmin_handler(request, error):
+        return JSONResponse({"detail": str(error)}, status_code=400)
+
+    @app.exception_handler(PolarError)
+    async def polar_handler(request, error):
         return JSONResponse({"detail": str(error)}, status_code=400)
 
     @app.exception_handler(diary.ConflictError)
@@ -241,7 +262,8 @@ def create_app(settings=None, garmin_http=None, push_http=None):
             water = health_view.water(diary.water_between(db, first, last), first, last, CATEGORIES)
         status = link.status()
         return templates.TemplateResponse(request, "health.html", context(request, view=view, period=key, section="health",
-            water=water, garmin=status, garmin_connected=status["connected"], tl=tl, limited="limiting" in (status["last_error"] or "")))
+            water=water, garmin=status, garmin_connected=status["connected"], tl=tl, limited="limiting" in (status["last_error"] or ""),
+            polar=polar.status()))
 
     def timeline_view(db, day, summary):
         stored = garmin.health_timeline(db, day)
@@ -257,7 +279,8 @@ def create_app(settings=None, garmin_http=None, push_http=None):
         if redirect := require_page(request):
             return redirect
         return templates.TemplateResponse(request, "settings.html", context(request, mcp_url=oauth.resource,
-            export_start=today() - timedelta(days=30), garmin=link.status(), alerts=push.status(), section="settings"))
+            export_start=today() - timedelta(days=30), garmin=link.status(), alerts=push.status(), section="settings",
+            polar=polar.status(), polar_flash=request.session.pop("polar_flash", None)))
 
     @app.get("/api/days/{day}", dependencies=[Depends(security.require_user)])
     def read_day(day: date):
@@ -336,6 +359,53 @@ def create_app(settings=None, garmin_http=None, push_http=None):
     @app.post("/api/garmin/disconnect", dependencies=[Depends(security.check_write)])
     def garmin_disconnect():
         return link.disconnect()
+
+    # Polar: sleep and Nightly Recharge. Linking is Polar's OAuth sign-in in the browser; the state value ties
+    # Polar's answer to the sign-in this browser started, so nobody can link their own Polar account to this diary.
+    @app.get("/polar/connect")
+    def polar_connect(request: Request):
+        if redirect := require_page(request):
+            return redirect
+        if not polar.configured():
+            return RedirectResponse("/settings#polar", status_code=303)
+        state = secrets.token_urlsafe(32)
+        request.session["polar_state"] = state
+        return RedirectResponse(polar.authorize_url(state), status_code=303)
+
+    @app.get("/polar/callback")
+    def polar_callback(request: Request, code: str | None = None, state: str | None = None, error: str | None = None):
+        if redirect := require_page(request):
+            return redirect
+        expected = request.session.pop("polar_state", None)
+        if not expected or not state or not hmac.compare_digest(str(state), expected):
+            flash = "That Polar sign-in had expired or didn’t start from this diary. Choose Link Polar to try again."
+        elif error or not code:
+            flash = "Polar wasn’t linked: access wasn’t granted in Polar Flow."
+        else:
+            try:
+                polar.finish(code)
+                try:
+                    result = polar.sync()
+                    nights = result["nights_synced"]
+                    flash = f"Polar linked. {nights} {'night' if nights == 1 else 'nights'} of sleep brought in."
+                except PolarError as sync_error:
+                    flash = f"Polar linked, but the first sync didn’t finish: {sync_error}"
+            except PolarError as link_error:
+                flash = str(link_error)
+        request.session["polar_flash"] = flash
+        return RedirectResponse("/settings#polar", status_code=303)
+
+    @app.get("/api/polar", dependencies=[Depends(security.require_user)])
+    def polar_status():
+        return polar.status()
+
+    @app.post("/api/polar/sync", dependencies=[Depends(security.check_write)])
+    def polar_sync():
+        return polar.sync()
+
+    @app.post("/api/polar/disconnect", dependencies=[Depends(security.check_write)])
+    def polar_disconnect():
+        return polar.disconnect()
 
     @app.get("/api/push", dependencies=[Depends(security.require_user)])
     def push_status():

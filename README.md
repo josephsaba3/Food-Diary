@@ -44,6 +44,8 @@ SQLite is for local use only. Railway production deliberately refuses to start w
 | `TIMEZONE` | `Australia/Sydney` |
 | `FORWARDED_ALLOW_IPS` | `*` when running exclusively behind Railway's trusted proxy |
 | `GARMIN_SYNC_HOURS` | Optional. Hours between automatic Garmin syncs; default `3`, `0` turns it off |
+| `POLAR_CLIENT_ID`, `POLAR_CLIENT_SECRET` | Optional. A Polar AccessLink API client, for sleep from a Polar watch (see [Polar sleep](#polar-sleep)); set both or neither |
+| `POLAR_SYNC_HOURS` | Optional. Hours between automatic Polar syncs; default `3`, `0` turns it off |
 | `STRESS_CHECK_MINUTES` | Optional. While a phone has stress alerts on, minutes between checks of today's stress (6 am–11 pm); default `30`, minimum `15`, `0` turns alerts off |
 | `STRESS_ALERT_LEVEL` | Optional. Stress level that counts as high; default `76`, where Garmin's high range starts |
 | `STRESS_ALERT_MINUTES` | Optional. Minutes of high stress in a row before an alert; default `30` |
@@ -76,6 +78,7 @@ Available tools:
 - `get_activities`: cached workouts between two dates (up to a year).
 - `get_health_timeline`: one day's heart rate (average, lowest, highest), Body Battery and, where Garmin shares them, stress and steps in 15-minute slots of the watch's local time, plus Garmin's timed stress and recovery periods and that day's workouts; optionally only between two times (for example the hours after a meal).
 - `download_garmin_history`: start a background download of up to two years (for example the last 6 months); progress appears in `get_garmin_status`.
+- `get_polar_status` / `sync_polar`: whether Polar is linked, and download its recent nights (the last 28) of sleep and Nightly Recharge.
 
 The write tools explicitly require reading existing data first and retaining the user's details. They do not infer symptoms, severity or causal relationships. Deleting meals is available in the diary UI; no deletion tool is exposed to Claude. Use Settings → Disconnect all connections to revoke all MCP access. Changing the app password also invalidates existing login sessions and access/refresh tokens.
 
@@ -92,6 +95,24 @@ It uses Garmin's official [Connect Personal API](https://developer.garmin.com/gc
 The **Health** page shows a day, week, month or 90 days, or any custom range up to 93 days. A single day has tiles for steps (against your goal), resting heart rate, stress and Body Battery, then **Your day with meals**: heart rate, stress, steps and Body Battery on one time axis over waking hours, with your meals marked; picking a meal shows what the watch measured in the two hours after it next to its symptoms. **More from your watch** lists sleep, HRV, workouts, calories, breathing and SpO2. **Exercise** shows each workout's main figures; its button opens a sheet with the rest: pace and fastest splits for runs, speed, cadence and power for rides, and pool length, lengths, strokes and SWOLF for swims, with a table of the watch's laps (each km of a run; each 5 km of a ride, with 1 km laps on rides of 20 km or more joined into 5 km; a pool swim's intervals and every length). Laps come from the Personal API where Garmin shares them, otherwise from the Garmin account sign-in, and are fetched once per workout. Longer periods show averages over the days the watch was worn (a day counts as worn when it has a resting heart rate), day-by-day charts and a daily log; selecting a day opens its details. **Sync** downloads the period shown.
 
 Garmin emails you about a week before the key expires. Create a new key and paste it under **Replace API key**. Unlinking removes the key from the diary but keeps the health data already synced. To revoke the key itself, delete it in Garmin Connect. Re-syncing a day replaces its cached copy, and workouts deleted in Garmin Connect disappear at the next sync of their dates. Each day also keeps the trimmed Garmin responses, so `get_health_day` with `include_raw` can answer questions about fields the summary doesn't show. Training readiness isn't offered by the Personal API.
+
+## Polar sleep
+
+With a Polar watch as well, the nights come from Polar and the days stay with Garmin:
+
+| From Garmin | From Polar |
+| --- | --- |
+| Heart rate through the day, resting heart rate, SpO2, steps, Body Battery, stress, intensity minutes, VO2 max, workouts | Sleep start and end, stages, sleep score and sleep charge; overnight HRV; sleeping heart rate (average and lowest); Nightly Recharge (status, ANS charge) |
+
+The two never overwrite each other: Polar nights are cached in their own table and joined onto Garmin's day when a day is read, keyed by the date the night ended (as Garmin does). When Polar has the night, its sleep replaces Garmin's, keeping only Garmin's overnight SpO2, stress and Body Battery change, and its overnight HRV replaces Garmin's. A night Polar didn't record keeps Garmin's sleep and HRV. Each such reading is marked `source: "polar"` for Claude and labelled "Polar" on the Health page.
+
+It uses Polar's official [AccessLink API](https://www.polar.com/accesslink-api/), read-only:
+
+1. Sign in at [admin.polaraccesslink.com](https://admin.polaraccesslink.com) with your Polar Flow account and create an API client. Set its authorization callback (redirect) URL to exactly `https://YOUR-DOMAIN/polar/callback` (Settings → Polar shows the exact URL).
+2. Add the client's ID and secret to the app as `POLAR_CLIENT_ID` and `POLAR_CLIENT_SECRET`, and redeploy.
+3. In Settings → Polar choose **Link Polar**, sign in to Polar Flow and allow access. The diary registers you with the client, stores Polar's access token Fernet-encrypted (key derived from `SESSION_SECRET`) and brings in the nights Polar has.
+
+AccessLink only shares the last 28 nights, so nights older than that can't be fetched later. The server syncs every `POLAR_SYNC_HOURS` hours (default 3) so each night is kept once your watch has synced with the Polar Flow app; **Sync sleep now** in Settings and the Health page's **Sync** fetch them at once. **Unlink Polar** deregisters the diary from the client, which revokes the token; nights already synced stay. Settings → Polar → Detailed data from Polar shows the shape of Polar's last answers. `get_health_day` with `include_raw` adds Polar's own fields for a night as `raw_polar`.
 
 ### High stress: flags and phone alerts
 
@@ -112,6 +133,6 @@ Private source files are intentionally excluded from Git and Docker. Upload the 
 .\.venv\Scripts\python -B -m pytest -q
 ```
 
-Tests cover database migrations, authentication, CSRF, validation, save conflicts, import rules, JSON round trips, OAuth/PKCE replay protection, refresh rotation, revocation, and real MCP JSON-RPC calls sharing the UI database. `tests/test_garmin.py` covers linking with a Personal API key, encrypted key/token storage, token reuse and renewal, activity paging, syncing, error reporting and the health MCP tools against a fake Personal API; no real Garmin account is contacted. `tests/browser_check.py` exercises the mobile UI against an isolated temporary database (outside Windows, set `CHROME_PATH` or let Playwright use its own Chromium) and saves desktop/mobile screenshots under `artifacts/`.
+Tests cover database migrations, authentication, CSRF, validation, save conflicts, import rules, JSON round trips, OAuth/PKCE replay protection, refresh rotation, revocation, and real MCP JSON-RPC calls sharing the UI database. `tests/test_polar.py` covers the Polar sign-in (state checks, the token stored encrypted), syncing, and that Polar and Garmin syncs never overwrite each other, against a fake Polar. `tests/test_garmin.py` covers linking with a Personal API key, encrypted key/token storage, token reuse and renewal, activity paging, syncing, error reporting and the health MCP tools against a fake Personal API; no real Garmin account is contacted. `tests/browser_check.py` exercises the mobile UI against an isolated temporary database (outside Windows, set `CHROME_PATH` or let Playwright use its own Chromium) and saves desktop/mobile screenshots under `artifacts/`.
 
 The app requires an internet connection to save. Failed saves keep the open form, but unsaved drafts are not stored offline. Browser navigation warns about unsaved changes. This is a personal diary, with no multi-user accounts, nutritional analysis, medical interpretation or Word-template exporter. Garmin numbers are shown as the watch recorded them; the app draws no health conclusions from them. Railway PostgreSQL and the final Claude account connection need a live deployment to verify; local tests do not imply either has been deployed.
