@@ -12,9 +12,9 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 
 from app.config import Settings
-from garminconnect import GarminConnectAuthenticationError, GarminConnectTooManyRequestsError
+from garminconnect import GarminConnectAuthenticationError, GarminConnectNotFoundError, GarminConnectTooManyRequestsError
 
-from app.garmin import ApiError, battery_events, build_timeline, summarize_activity, summarize_day
+from app.garmin import ApiError, battery_events, build_timeline, summarize_activity, summarize_day, summarize_laps
 from app.main import create_app
 from app.models import GarminAccount
 from tests.test_app import login, oauth_grant
@@ -32,6 +32,29 @@ HRV = {"hrvSummary": {"lastNightAvg": 54, "weeklyAvg": 51, "status": "BALANCED",
 RUN = {"activityId": 21000000001, "activityName": "Morning Run", "activityType": {"typeKey": "running"},
        "startTimeLocal": "{day} 06:15:00", "duration": 1860.0, "movingDuration": 1800.0, "distance": 6000.0,
        "calories": 410.0, "averageHR": 152.0, "maxHR": 171.0, "aerobicTrainingEffect": 3.4, "trainingEffectLabel": "TEMPO"}
+
+SWIM = {"activityId": 21000000002, "activityName": "Pool Swim", "activityType": {"typeKey": "lap_swimming"},
+        "startTimeLocal": "2026-12-20 16:33:00", "duration": 1218.0, "movingDuration": 732.0, "distance": 600.0,
+        "averageHR": 150.0, "maxHR": 170.0, "poolLength": 2500.0, "unitOfPoolLength": {"unitKey": "meter", "factor": 100.0},
+        "activeLengths": 24, "strokes": 410.0, "avgStrokes": 17.1, "averageSwolf": 47.0,
+        "averageSwimCadenceInStrokesPerMinute": 33.0, "averageSpeed": 0.82}
+
+
+def swim_length(seconds, strokes, stroke="FREESTYLE"):
+    return {"distance": 25.0, "duration": seconds, "totalNumberOfStrokes": strokes, "swimStroke": stroke,
+            "averageSwolf": round(seconds) + strokes, "intensityType": "ACTIVE"}
+
+
+SWIM_SPLITS = {"activityId": 21000000002, "lapDTOs": [
+    {"distance": 300.0, "duration": 360.0, "numberOfActiveLengths": 12, "swimStroke": "FREESTYLE",
+     "totalNumberOfStrokes": 204, "averageSwolf": 47, "averageHR": 148,
+     "lengthDTOs": [swim_length(30.0, 17) for _ in range(12)]},
+    {"distance": 0.0, "duration": 120.0, "intensityType": "REST", "lengthDTOs": []},
+    {"distance": 50.0, "duration": 70.0, "numberOfActiveLengths": 2, "swimStroke": "BREASTSTROKE",
+     "lengthDTOs": [swim_length(35.0, 12, "BREASTSTROKE"), swim_length(35.0, 12, "BREASTSTROKE")]}]}
+RUN_SPLITS = {"lapDTOs": [{"distance": 1000.0, "duration": 300.0 + n * 5, "averageHR": 150 + n, "maxHR": 160 + n,
+                           "elevationGain": 4.0, "averageSpeed": 1000 / (300.0 + n * 5)} for n in range(6)]
+              + [{"distance": 420.0, "duration": 120.0, "averageHR": 158}]}
 
 
 KEY = "gcpak-0123456789abcdef0123456789abcdef"
@@ -100,6 +123,7 @@ class FakeGarmin:
         self.valid_key, self.issued, self.revoked, self.fail = KEY, [], set(), None
         self.activities, self.calls, self.wrapped_sleep, self.empty_days = None, [], True, set()
         self.chunks_unreadable = False  # Body Battery with chunks=96 answers in a shape the parser can't read
+        self.splits = None  # each workout's laps, when the Personal API shares them
 
     def exchange(self, api_key):
         if api_key != self.valid_key:
@@ -140,6 +164,8 @@ class FakeGarmin:
             run = {**RUN, "activityId": RUN["activityId"] + date.fromisoformat(params["startDate"]).toordinal(),
                    "startTimeLocal": RUN["startTimeLocal"].format(day=params["startDate"])}
             return [run] if params["start"] == 0 else []
+        if path.startswith("/activity-service/activity/") and path.endswith("/splits") and self.splits is not None:
+            return self.splits
         raise ApiError(404)
 
 
@@ -149,6 +175,7 @@ class FakeSignIn:
 
     def __init__(self):
         self.mfa, self.revoked, self.limited, self.rotate = False, False, 0, False
+        self.splits = None
         self.calls, self.issued = [], 0
 
     def factory(self, **values):
@@ -205,6 +232,11 @@ class FakeAccountClient:
 
     def get_stress_data(self, cdate):
         return self._data("stress", stress_day(cdate))
+
+    def get_activity_splits(self, activity_id):
+        if self.garmin.splits is None:
+            raise GarminConnectNotFoundError("404")
+        return self._data("splits", self.garmin.splits)
 
 
 @pytest.fixture
@@ -294,6 +326,87 @@ def test_sync_reuses_and_renews_tokens_and_fills_the_diary(client, app, account)
     account.activities = []
     client.post("/api/garmin/sync", json={"days": 2})
     assert client.get(f"/api/health/{day - timedelta(days=1)}").json()["activities"] == []
+
+
+def test_swims_runs_and_rides_keep_their_detail_and_laps():
+    from app import health_view
+    swim = summarize_activity(SWIM)
+    assert swim["pace"] == "2:02 /100 m" and swim["pool_length_m"] == 25 and swim["lengths"] == 24
+    assert swim["swolf"] == 47 and swim["strokes_per_length"] == 17.1 and "max_speed_kmh" not in swim
+    swim["laps"] = summarize_laps(SWIM_SPLITS, "lap_swimming")
+    assert swim["laps"][1] == {"n": 2, "distance_m": 0, "seconds": 120.0, "rest": True}
+    assert swim["laps"][2]["length_list"][0] == {"seconds": 35.0, "strokes": 12, "stroke": "breaststroke", "swolf": 47}
+    card = health_view.workout_card(swim)
+    facts = {f["label"]: (f["value"], f["sub"]) for f in card["facts"]}
+    assert facts["Duration"] == ("20 min", "12 min swimming · 8 min rest")
+    assert facts["Distance"] == ("600 m", "2:02 /100 m") and facts["Lengths"] == ("24", "25 m pool")
+    assert facts["SWOLF"] == ("47", "Average per length") and facts["Strokes"] == ("410", "17.1 per length")
+    intervals, lengths = card["splits"]
+    assert intervals["title"] == "Intervals (2)" and intervals["columns"] == ["", "Distance", "Time", "Pace", "Stroke", "SWOLF"]
+    assert intervals["rows"][0]["cells"] == ["1", "300 m · 12 lengths", "6:00", "2:00 /100 m", "Freestyle", "47"]
+    assert intervals["rows"][1] == {"cells": ["Rest", "", "2:00", "", "", ""], "rest": True}
+    assert lengths["title"] == "Lengths (14 × 25 m)" and not lengths["open"]
+    assert lengths["rows"][-1]["cells"] == ["14", "0:35", "12", "Breaststroke", "47"]
+
+    run = summarize_activity({**RUN, "startTimeLocal": "2026-11-19 06:15:00", "fastestSplit_1000": 291.4,
+                              "fastestSplit_5000": 1530.0, "fastestSplit_1609": 480.2, "avgStrideLength": 112.0})
+    run["laps"] = summarize_laps(RUN_SPLITS, "running")
+    card = health_view.workout_card(run)
+    facts = {f["label"]: (f["value"], f["sub"]) for f in card["facts"]}
+    assert facts["Fastest 1 km"] == ("4:51", "mile 8:00 · 5 km 25:30") and "Speed" not in facts
+    [splits] = card["splits"]
+    assert splits["title"] == "Splits every km (7)" and splits["columns"] == ["Km", "Time", "Pace", "Heart rate", "Climb"]
+    assert splits["rows"][1]["cells"] == ["2", "5:05", "5:05 /km", "151 bpm", "4 m"]
+    assert splits["rows"][-1]["cells"] == ["6.42", "2:00", "4:46 /km", "158 bpm", "–"]
+
+    ride = summarize_activity({"activityId": 3, "activityType": {"typeKey": "road_biking"}, "startTimeLocal": "2026-11-19 07:00:00",
+                               "duration": 3000.0, "distance": 22000.0, "averageSpeed": 7.4, "maxSpeed": 13.1,
+                               "averageBikingCadenceInRevPerMinute": 82.0, "avgPower": 160.0, "normPower": 171.0})
+    ride["laps"] = summarize_laps({"lapDTOs": [{"distance": 1000.0, "duration": 120.0 + n, "averageHR": 130}
+                                               for n in range(22)]}, "road_biking")
+    card = health_view.workout_card(ride)
+    facts = {f["label"]: (f["value"], f["sub"]) for f in card["facts"]}
+    assert facts["Speed"] == ("26.6 km/h avg", "47.2 max") and facts["Cadence"] == ("82 rpm", None)
+    assert facts["Power"] == ("160 W avg", "171 normalised")
+    [splits] = card["splits"]
+    assert splits["title"] == "Splits every 5 km (5)" and splits["columns"] == ["Km", "Time", "Speed", "Heart rate"]
+    assert splits["rows"][0]["cells"] == ["5", "10:10", "29.5 km/h", "130 bpm"]
+    assert splits["rows"][-1]["cells"] == ["22", "4:41", "25.6 km/h", "130 bpm"]
+    assert health_view.workout_card({"type": "strength_training"})["splits"] == []
+
+
+def test_sync_fetches_each_workouts_laps_once(client, app, account):
+    client.post("/api/garmin/key", json={"api_key": KEY})
+    day = today()
+    account.activities = [{**SWIM, "startTimeLocal": f"{day} 16:33:00"}]
+    account.splits = SWIM_SPLITS
+    client.post("/api/garmin/sync", json={})
+    [swim] = client.get(f"/api/health/{day}").json()["activities"]
+    assert [lap.get("distance_m") for lap in swim["laps"]] == [300, 0, 50]
+    assert client.get("/api/garmin").json()["fifteen_minute_data"]["laps"]["result"] == "available"
+    page = client.get(f"/health?start={day}&end={day}").text
+    assert "Intervals (2)" in page and '<th scope="row">Rest</th>' in page and "Lengths (14 × 25 m)" in page
+    assert "Workout laps" in client.get("/settings").text
+    # Laps don't change once a workout is saved, so the next sync doesn't ask again.
+    account.calls.clear()
+    client.post("/api/garmin/sync", json={})
+    assert not [c for c in account.calls if c[0].endswith("/splits")]
+    assert client.get(f"/api/health/{day}").json()["activities"][0]["laps"] == swim["laps"]
+
+
+def test_laps_come_from_the_garmin_account_when_the_personal_api_refuses(client, app, account, signin):
+    client.post("/api/garmin/key", json={"api_key": KEY})
+    client.post("/api/garmin/account/login", json={"email": "me@example.com", "password": FakeSignIn.PASSWORD})
+    day = today()
+    account.activities = [{**RUN, "startTimeLocal": f"{day} 06:15:00"}]
+    signin.splits = RUN_SPLITS  # the Personal API answers 404 for laps
+    result = client.post("/api/garmin/sync", json={}).json()
+    assert result["activities_synced"] == 1 and result["warnings"] == []
+    [run] = client.get(f"/api/health/{day}").json()["activities"]
+    assert len(run["laps"]) == 7 and "splits" in signin.calls
+    probe = client.get("/api/garmin").json()["fifteen_minute_data"]["laps"]
+    assert probe["result"] == "available from your Garmin account" and len(probe["attempts"]) == 2
+    assert "Splits every km (7)" in client.get(f"/health?start={day}&end={day}").text
 
 
 def test_activity_pages_are_followed(client, account):

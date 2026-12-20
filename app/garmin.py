@@ -232,6 +232,42 @@ def _minutes(seconds):
     return round(seconds / 60) if isinstance(seconds, (int, float)) and seconds >= 0 else None
 
 
+def first(data, *keys):
+    """The first of several names Garmin uses for one value (they differ between its services)."""
+    return next((data[k] for k in keys if isinstance(data, dict) and data.get(k) is not None), None)
+
+
+def clock_time(seconds):
+    """Seconds as m:ss, or h:mm:ss from an hour."""
+    seconds = round(seconds)
+    hours, rest = divmod(seconds, 3600)
+    return f"{hours}:{rest // 60:02d}:{rest % 60:02d}" if hours else f"{rest // 60}:{rest % 60:02d}"
+
+
+def is_swim(kind):
+    return "swim" in (kind or "")
+
+
+def pool_length_m(activity):
+    """The pool's length in metres: Garmin gives it in centimetres, with the unit the watch was set to."""
+    length = activity.get("poolLength")
+    if not isinstance(length, (int, float)) or length <= 0:
+        return None
+    factor = dig(activity, "unitOfPoolLength", "factor") or 100
+    return rounded(length / factor * (0.9144 if dig(activity, "unitOfPoolLength", "unitKey") == "yard" else 1), 1)
+
+
+def fastest_splits(activity):
+    """Garmin's fastest stretches in the workout, such as its quickest 1 km or 5 km, as {metres: seconds}."""
+    out = {}
+    for key, value in activity.items():
+        if key.startswith("fastestSplit_") and isinstance(value, (int, float)) and value > 0:
+            metres = key.removeprefix("fastestSplit_")
+            if metres.isdigit():
+                out[metres] = rounded(value, 1)
+    return out or None
+
+
 def summarize_activity(activity):
     kind = dig(activity, "activityType", "typeKey") or "activity"
     distance = activity.get("distance") or 0
@@ -239,7 +275,12 @@ def summarize_activity(activity):
     pace = None
     if distance > 0 and duration > 0 and any(word in kind for word in ("running", "walking", "hiking")):
         per_km = duration / (distance / 1000)
-        pace = f"{int(per_km // 60)}:{int(per_km % 60):02d} /km"
+        pace = f"{clock_time(per_km)} /km"
+    elif distance > 0 and duration > 0 and is_swim(kind):
+        pace = f"{clock_time(duration / (distance / 100))} /100 m"
+    speed = activity.get("averageSpeed")
+    max_speed = activity.get("maxSpeed")
+    cycling = any(word in kind for word in ("cycling", "biking", "ride"))
     start = activity.get("startTimeLocal") or ""
     return prune({
         "id": activity.get("activityId"), "date": start[:10] or None, "start": start[:16].replace(" ", "T") or None,
@@ -256,7 +297,50 @@ def summarize_activity(activity):
         "training_effect_label": activity.get("trainingEffectLabel"),
         "training_load": rounded(activity.get("activityTrainingLoad"), 0),
         "vo2max": activity.get("vO2MaxValue"), "sets": activity.get("totalSets"), "reps": activity.get("totalReps"),
+        "avg_speed_kmh": rounded(speed * 3.6) if isinstance(speed, (int, float)) and speed > 0 and distance else None,
+        "max_speed_kmh": rounded(max_speed * 3.6) if isinstance(max_speed, (int, float)) and max_speed > 0 and cycling else None,
+        "bike_cadence": rounded(activity.get("averageBikingCadenceInRevPerMinute"), 0),
+        "normalized_power": rounded(activity.get("normPower"), 0), "max_power": rounded(activity.get("maxPower"), 0),
+        "stride_m": rounded(activity.get("avgStrideLength") / 100, 2) if isinstance(activity.get("avgStrideLength"), (int, float)) else None,
+        "laps_recorded": activity.get("lapCount"),
+        "fastest": fastest_splits(activity),
+        "pool_length_m": pool_length_m(activity), "lengths": activity.get("activeLengths"),
+        "strokes": rounded(activity.get("strokes"), 0), "strokes_per_length": rounded(activity.get("avgStrokes")),
+        "swolf": rounded(first(activity, "averageSwolf", "averageSWOLF", "avgSwolf"), 0),
+        "swim_cadence": rounded(activity.get("averageSwimCadenceInStrokesPerMinute"), 0),
     })
+
+
+def summarize_laps(splits, kind=""):
+    """Garmin's laps for one workout, compact: auto laps (each km of a run, each 5 km of a ride, as the watch
+    is set) or a pool swim's intervals with their lengths. None when the answer isn't readable."""
+    laps = splits.get("lapDTOs") if isinstance(splits, dict) else splits
+    if not isinstance(laps, list):
+        return None
+    swim, out = is_swim(kind), []
+    for index, lap in enumerate([lap for lap in laps if isinstance(lap, dict)], start=1):
+        distance = lap.get("distance") or 0
+        seconds = first(lap, "duration", "elapsedDuration")
+        speed = first(lap, "averageMovingSpeed", "averageSpeed") if not swim else None
+        row = {"n": index, "distance_m": rounded(distance), "seconds": rounded(seconds),
+               "rest": True if lap.get("intensityType") == "REST" or (swim and not distance) else None,
+               "avg_hr": rounded(lap.get("averageHR"), 0), "max_hr": rounded(lap.get("maxHR"), 0),
+               "elevation_gain_m": rounded(lap.get("elevationGain"), 0),
+               "avg_speed_kmh": rounded(speed * 3.6) if isinstance(speed, (int, float)) and speed > 0 else None,
+               "cadence": rounded(first(lap, "averageRunCadence", "averageBikeCadence", "averageBikingCadenceInRevPerMinute"), 0),
+               "power": rounded(lap.get("averagePower"), 0)}
+        if swim:
+            lengths = [{"seconds": rounded(first(x, "duration", "elapsedDuration")),
+                        "strokes": rounded(x.get("totalNumberOfStrokes"), 0),
+                        "stroke": (x.get("swimStroke") or "").lower() or None,
+                        "swolf": rounded(first(x, "averageSwolf", "averageSWOLF"), 0)}
+                       for x in lap.get("lengthDTOs") or [] if isinstance(x, dict) and x.get("intensityType") != "REST"]
+            row.update({"lengths": first(lap, "numberOfActiveLengths") or (len(lengths) or None),
+                        "stroke": (lap.get("swimStroke") or "").lower() or None,
+                        "strokes": rounded(lap.get("totalNumberOfStrokes"), 0),
+                        "swolf": rounded(first(lap, "averageSwolf", "averageSWOLF"), 0), "length_list": lengths})
+        out.append(prune(row))
+    return out
 
 
 # ---- through the day: heart rate and Body Battery in 15-minute slots -------------
@@ -530,6 +614,9 @@ class GarminLink:
         # Data Garmin keeps but doesn't list for the Personal API: kind -> working candidate, or False once refused.
         self.battery_chunks = None  # whether Garmin's 15-minute Body Battery answer is readable (None: not asked yet)
         self.account_factory, self.account_client, self.account_tokens, self.account_retry_at = None, None, None, 0.0
+        # Where each workout's laps come from: the Personal API (None: not asked yet, False: it refused) and the
+        # signed-in account (False once it failed); laps_paused stops asking for the rest of one sync.
+        self.laps_api, self.laps_account, self.laps_paused = None, None, False
         self.probes = {}  # what Garmin answered when each kind of 15-minute data was first tried, for the status
         # Request pacing. Background downloads space requests out and wait out Garmin's rate limit
         # ("patient"); a sync someone is waiting on uses a short gap and reports the limit at once.
@@ -714,6 +801,7 @@ class GarminLink:
         for kind in ("steps", "stress"):
             report[kind] = self.probes.get(kind) or {"result": "not tried since the server started" if linked else
                                                      "needs your Garmin account: Garmin’s Personal API answers HTTP 404"}
+        report["laps"] = self.probes.get("laps", {"result": "not tried since the server started"})
         return report
 
     # Garmin account sign-in (steps and stress every 15 minutes) ----------------------
@@ -803,6 +891,8 @@ class GarminLink:
         self.account_client, self.account_tokens, self.account_retry_at = client, tokens, 0.0
         self.probes.pop("steps", None)
         self.probes.pop("stress", None)
+        if self.laps_account is False:
+            self.laps_account = None
 
     def _account_problem(self, message):
         with self.sessions.begin() as db:
@@ -890,6 +980,56 @@ class GarminLink:
                          [{"request": request, "answer": describe_answer(data)}])
         return data if valid(data) else None
 
+    def _laps(self, activity_id, kind):
+        """One workout's laps (each km or 5 km as the watch split it, a swim's intervals and lengths), or None
+        when Garmin doesn't share them. Tries the Personal API, then the signed-in Garmin account."""
+        if self.laps_paused:
+            return None
+        path = f"/activity-service/activity/{activity_id}/splits"
+        if self.laps_api is not False:
+            try:
+                data = self._get(path)
+            except ApiError as error:
+                if error.status in (0, 429) or error.fatal:
+                    self.laps_paused = True  # keep the workouts themselves; ask for laps again next sync
+                    return None
+                if error.status not in (401, 403, 404, 405, 501):
+                    log.warning("Garmin laps for workout %s unavailable: %s", activity_id, detail(error))
+                    return None
+                self.laps_api = False
+                self._probed("laps", "not shared by the Personal API",
+                             [{"request": "/activity-service/activity/{id}/splits", "answer": describe_error(error)}])
+            else:
+                laps = summarize_laps(data, kind)
+                if self.laps_api is None:
+                    self._probed("laps", "available" if laps is not None else "unexpected answer",
+                                 [{"request": "/activity-service/activity/{id}/splits", "answer": describe_answer(data)}])
+                if laps is not None:
+                    self.laps_api = True
+                    return laps
+                self.laps_api = False
+        if self.laps_account is False:
+            return None
+        client = self._account()
+        if client is None or not hasattr(client, "get_activity_splits"):
+            return None
+        request = "Garmin account: get_activity_splits(id)"
+        try:
+            data = self._paced(lambda: self._account_call(lambda: client.get_activity_splits(activity_id)))
+        except _SignedOut:
+            self.account_client, self.laps_account = None, False
+            return None
+        except ApiError:
+            self.laps_paused = True
+            return None
+        laps = None if isinstance(data, _Failed) else summarize_laps(data, kind)
+        if self.laps_account is None:
+            answer = data.message if isinstance(data, _Failed) else describe_answer(data)
+            self._probed("laps", "available from your Garmin account" if laps is not None else "error",
+                         [*self.probes.get("laps", {}).get("attempts", []), {"request": request, "answer": answer}])
+        self.laps_account = laps is not None
+        return laps
+
     def _battery_reports(self, warnings, start, end):
         """Body Battery reports by date. Asks for the lowest and highest reading in each 15-minute interval
         (chunks=96); if Garmin's answer to that has no readable readings, falls back to the plain report."""
@@ -969,6 +1109,7 @@ class GarminLink:
                 synced += 1
                 if on_day:
                     on_day()
+            self.laps_paused = False
             activities = []
             for page in range(20):
                 batch = self._get("/activitylist-service/activities/search/activities",
@@ -977,12 +1118,19 @@ class GarminLink:
                 activities.extend(batch)
                 if len(batch) < ACTIVITY_PAGE_SIZE:
                     break
+            summaries = [s for s in (summarize_activity(raw) for raw in activities) if s.get("id") and s.get("date")]
+            with self.sessions() as db:  # laps don't change once a workout is saved: keep those already fetched
+                known = {a.activity_id: json.loads(a.summary).get("laps") for a in db.scalars(
+                    select(HealthActivity).where(HealthActivity.activity_id.in_([s["id"] for s in summaries])))}
+            for summary in summaries:
+                laps = known.get(summary["id"])
+                if laps is None and summary.get("distance_km"):
+                    laps = self._laps(summary["id"], summary.get("type"))
+                if laps is not None:
+                    summary["laps"] = laps
             with self.sessions.begin() as db:
                 kept = set()
-                for raw in activities:
-                    summary = summarize_activity(raw)
-                    if not summary.get("id") or not summary.get("date"):
-                        continue
+                for summary in summaries:
                     kept.add(summary["id"])
                     db.merge(HealthActivity(activity_id=summary["id"], day=date.fromisoformat(summary["date"]),
                                             summary=json.dumps(summary), synced_at=utcnow()))

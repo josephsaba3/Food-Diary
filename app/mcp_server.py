@@ -156,7 +156,11 @@ def build_mcp(settings, sessions, link):
 
     @server.tool(annotations=read)
     def get_activities(start: date, end: date) -> list[dict]:
-        """List cached Garmin workouts (runs, walks, strength, rides...) between two dates, inclusive, up to a year."""
+        """List cached Garmin workouts (runs, walks, strength, rides, swims...) between two dates, inclusive, up to a year.
+
+        Each has what the watch recorded: distance, pace or speed, heart rate, and where Garmin shares them its laps
+        (laps: each km of a run or 5 km of a ride as the watch split them, a pool swim's intervals with
+        length_list), pool length, lengths, strokes and SWOLF for swims, and fastest splits (fastest: {metres: seconds})."""
         if end < start or (end - start).days > 366:
             raise ValueError("Choose up to 367 days, with the end on or after the start.")
         with sessions() as db:
