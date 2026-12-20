@@ -552,7 +552,7 @@ def test_health_page_states(client, app, account):
     page = client.get("/health?period=30").text
     assert "26 of 30 days" in page and "Steps per day" in page and "11,234" in page and "49.0" in page
     assert "No watch readings · 3 days" in page  # today and the two days before collapse into one row
-    assert page.count("class=\"col sel\"") == 5  # the latest worn day is selected in all five charts
+    assert page.count("class=\"col sel\"") == 6  # the latest worn day is selected in all six charts (sleep too)
     # Intensity minutes: vigorous minutes count twice, as in Garmin Connect (20 moderate + 2 × 35 vigorous).
     assert "<h3>Intensity minutes</h3>" in page and "90<small> min</small>" in page and "2,340 in these 30 days" in page
     assert "546 a week on average" in page and 'class="vig"' in page

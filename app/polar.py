@@ -39,6 +39,9 @@ CHARGE_STATUS = {1: "much below usual", 2: "below usual", 3: "usual", 4: "above 
 # Overnight readings that are Garmin's to give (SpO2, stress, Body Battery), kept when Polar provides the night.
 GARMIN_NIGHT_KEYS = ("avg_spo2", "avg_stress", "body_battery_change")
 SAMPLE_KEYS = ("hypnogram", "heart_rate_samples", "hrv_samples", "breathing_samples")
+# Polar's hypnogram codes: 0 wake, 1 REM, 2 lighter non-REM (N1), 3 light non-REM (N2), 4 deep non-REM (N3),
+# 5 not recognised (poor skin contact, say). Polar Flow counts N1 and N2 together as light sleep.
+HYPNOGRAM_STAGES = {0: "awake", 1: "rem", 2: "light", 3: "light", 4: "deep"}
 
 log = logging.getLogger("food_diary.polar")
 
@@ -182,6 +185,86 @@ def summarize_night(sleep=None, recharge=None):
             "breathing_rate_avg": _rounded(recharge.get("breathing_rate_avg")),
         },
     })
+
+
+def _moment(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _clock_minutes(key):
+    try:
+        hours, minutes = str(key).split(":")[:2]
+        return int(hours) * 60 + int(minutes)
+    except ValueError:
+        return None
+
+
+def night_detail(sleep):
+    """A night's stages and sleeping heart rate in time order, as minutes after it started:
+    {"start": "23:10", "end": "06:55", "begin": minute of the day it started, "length": minutes,
+     "segments": [{"stage": "deep", "from": 30.0, "to": 85.0}, ...], "heart": [[minutes, bpm], ...]}.
+    Polar stamps both with the watch's clock time ("02:15"); each hypnogram stage lasts until the next one.
+    None when the night has no start and end."""
+    sleep = sleep if isinstance(sleep, dict) else {}
+    start, end = _moment(sleep.get("sleep_start_time")), _moment(sleep.get("sleep_end_time"))
+    if not start or not end or end <= start:
+        return None
+    length = (end - start).total_seconds() / 60
+    begin = start.hour * 60 + start.minute + start.second / 60
+
+    def offset(key):
+        minute = _clock_minutes(key)
+        if minute is None:
+            return None
+        after = (minute - begin) % 1440
+        if after > length + 60:  # stamped a little before the recorded start
+            after -= 1440
+        return max(0.0, min(length, after))
+
+    marks = sorted((at, code) for key, code in (sleep.get("hypnogram") or {}).items()
+                   if _number(code) is not None and (at := offset(key)) is not None) \
+        if isinstance(sleep.get("hypnogram"), dict) else []
+    segments = []
+    for index, (at, code) in enumerate(marks):
+        until = marks[index + 1][0] if index + 1 < len(marks) else length
+        if until <= at:
+            continue
+        stage = HYPNOGRAM_STAGES.get(code, "unknown")
+        if segments and segments[-1]["stage"] == stage and abs(segments[-1]["to"] - at) < 0.05:
+            segments[-1]["to"] = round(until, 2)
+        else:
+            segments.append({"stage": stage, "from": round(at, 2), "to": round(until, 2)})
+    heart = sorted([round(at, 2), value] for key, value in (sleep.get("heart_rate_samples") or {}).items()
+                   if _number(value) is not None and 20 <= value <= 250 and (at := offset(key)) is not None) \
+        if isinstance(sleep.get("heart_rate_samples"), dict) else []
+    return {"start": start.strftime("%H:%M"), "end": end.strftime("%H:%M"), "begin": begin, "length": round(length, 2),
+            "segments": segments, "heart": heart}
+
+
+def stage_check(sleep):
+    """Whether the hypnogram's stage times add up to Polar's own stage totals: a check on reading it right."""
+    detail = night_detail(sleep)
+    if not detail or not detail["segments"]:
+        return None
+    timed = {}
+    for seg in detail["segments"]:
+        timed[seg["stage"]] = timed.get(seg["stage"], 0) + seg["to"] - seg["from"]
+    totals = {"deep": sleep.get("deep_sleep"), "light": sleep.get("light_sleep"), "rem": sleep.get("rem_sleep")}
+    off = [f"{stage} {round(timed.get(stage, 0))} vs {_minutes(seconds)} min" for stage, seconds in totals.items()
+           if _number(seconds) is not None and abs(timed.get(stage, 0) - seconds / 60) > max(15, seconds / 60 * 0.2)]
+    return ("differs from Polar's stage totals: " + ", ".join(off)) if off else "matches Polar's stage totals"
+
+
+def night_for(session, day):
+    """The stage timeline and sleeping heart rate for the night that ended on day, from Polar's saved answer."""
+    row = session.get(PolarNight, day)
+    raw = json.loads(row.raw) if row and row.raw else {}
+    return night_detail(raw.get("sleep"))
 
 
 def without_samples(answer):
@@ -381,6 +464,14 @@ class PolarLink:
                 continue
             self.answers[kind] = {"request": path, "answer": describe_answer(data, key), "checked_at": utcnow().isoformat()}
             items = data.get(key) if isinstance(data, dict) else None
+            if kind == "sleep" and isinstance(items, list):
+                checks = [c for c in (stage_check(i) for i in items if isinstance(i, dict)) if c]
+                if checks:
+                    differing = [c for c in checks if c.startswith("differs")]
+                    self.answers[kind]["stages"] = (f"Stage timeline {differing[0]} ({len(differing)} of {len(checks)} nights)"
+                                                    if differing else f"Stage timeline matches Polar's stage totals ({len(checks)} nights)")
+                    if differing:
+                        log.warning("Polar hypnogram doesn't match its stage totals: %s", differing[0])
             for item in items if isinstance(items, list) else []:
                 try:
                     day = date.fromisoformat(str((item or {}).get("date"))[:10])

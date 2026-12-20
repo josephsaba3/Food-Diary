@@ -462,6 +462,41 @@ function applyPos(root) {
 }
 applyPos(document);
 
+// Health date picker: show the period ending on the chosen date (the same number of days as now).
+const healthDate = $("#health-date");
+if (healthDate) {
+  const iso = d => d.toISOString().slice(0, 10);
+  healthDate.closest(".date-pick").addEventListener("click", event => {
+    // The input covers the label; open the calendar wherever it's tapped, not only on its own icon.
+    if (event.target === healthDate && typeof healthDate.showPicker === "function") {
+      event.preventDefault();
+      try { healthDate.showPicker(); } catch { healthDate.focus(); }
+    }
+  });
+  healthDate.addEventListener("change", () => {
+    const value = healthDate.value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return;
+    const end = new Date(value + "T00:00:00Z"), max = new Date(healthDate.max + "T00:00:00Z");
+    const last = end > max ? max : end, days = Number(healthDate.dataset.days) || 1;
+    const first = new Date(last.getTime() - (days - 1) * 86400000);
+    location.href = `/health?start=${iso(first)}&end=${iso(last)}`;
+  });
+}
+
+// Sleep stages: read the stage under the pointer, or the one tapped.
+document.querySelectorAll(".hypno").forEach(chart => {
+  const readout = chart.querySelector(".sleep-readout"), initial = readout.textContent;
+  let pinned = null;
+  const show = seg => {
+    chart.querySelectorAll(".sseg.on").forEach(s => s.classList.remove("on"));
+    if (seg) seg.classList.add("on");
+    readout.textContent = seg ? seg.dataset.tip : initial;
+  };
+  chart.addEventListener("pointerover", event => { const seg = event.target.closest(".sseg"); if (seg) show(seg); });
+  chart.addEventListener("pointerleave", () => show(pinned));
+  chart.addEventListener("click", event => { pinned = event.target.closest(".sseg"); show(pinned); });
+});
+
 // Your day with meals: read the 15-minute slot under the pointer; meal tags switch the summary card.
 function bindDayChart(section) {
   const combo = section?.querySelector(".combo"), readout = section?.querySelector(".combo-readout");
@@ -599,6 +634,7 @@ if (health && $("#health-data")) {
     setValue($('[data-value="rhr"]'), worn ? day.rhr : null, "bpm");
     setValue($('[data-value="stress"]'), worn ? (day.stress ?? "–") : null, "avg");
     setValue($('[data-value="bb"]'), worn ? (day.bb_high != null ? `${day.bb_low}–${day.bb_high}` : "–") : null, "low–high");
+    setValue($('[data-value="sleep"]'), day.sleep, "asleep");
   }
   function select(i) { selected = i; show(i); }
   document.querySelectorAll(".col").forEach(col => {

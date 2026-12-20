@@ -74,7 +74,7 @@
       <p class="small muted">What Polar answered at the last sync since the server started. Only the shape of each answer is shown.</p>
       <dl class="detail-check small">
         {% for kind, label in (("sleep", "Sleep"), ("nightly_recharge", "Nightly Recharge")) %}{% set a = polar.last_answers[kind] %}
-        {% if a %}<dt>{{ label }}</dt><dd><code>{{ a.request }}</code> → {{ a.answer }}</dd>{% endif %}
+        {% if a %}<dt>{{ label }}</dt><dd><code>{{ a.request }}</code> → {{ a.answer }}{% if a.stages %}<br>{{ a.stages }}{% endif %}</dd>{% endif %}
         {% endfor %}
       </dl>
     </details>

@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import diary, garmin, health_view, pages
+from . import polar as polar_api
 from .config import Settings
 from .database import make_engine, session_factory
 from .importing import ImportBundle, import_bundle
@@ -260,10 +261,12 @@ def create_app(settings=None, garmin_http=None, push_http=None, polar_http=None)
             # One day shows every 15 minutes; longer periods show day by day.
             tl = timeline_view(db, first, view["days"][0]["summary"]) if view["n"] == 1 else None
             water = health_view.water(diary.water_between(db, first, last), first, last, CATEGORIES)
+            sleep = (health_view.sleep_view(view["days"][0]["summary"], polar_api.night_for(db, first))
+                     if view["n"] == 1 else None)
         status = link.status()
         return templates.TemplateResponse(request, "health.html", context(request, view=view, period=key, section="health",
             water=water, garmin=status, garmin_connected=status["connected"], tl=tl, limited="limiting" in (status["last_error"] or ""),
-            polar=polar.status()))
+            polar=polar.status(), sleep=sleep, dates=health_view.date_nav(first, last, today())))
 
     def timeline_view(db, day, summary):
         stored = garmin.health_timeline(db, day)

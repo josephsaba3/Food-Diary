@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.main import create_app
 from app.models import HealthDay, PolarAccount, PolarNight
-from app.polar import PolarApiError, overlay, summarize_night
+from app.polar import PolarApiError, night_detail, overlay, stage_check, summarize_night
 from tests.test_app import login, oauth_grant
 from tests.test_garmin import KEY, FakeGarmin
 
@@ -29,8 +29,13 @@ def polar_sleep(day):
             "sleep_start_time": f"{before}T23:10:12+11:00", "sleep_end_time": f"{day}T06:55:40+11:00",
             "light_sleep": 14400, "deep_sleep": 5400, "rem_sleep": 5400, "unrecognized_sleep_stage": 300,
             "total_interruption_duration": 1500, "sleep_score": 81, "sleep_charge": 3, "continuity": 3.4,
-            "sleep_cycles": 5, "sleep_goal": 28800, "hypnogram": {"23:10": 1, "23:40": 2},
+            "sleep_cycles": 5, "sleep_goal": 28800, "hypnogram": HYPNOGRAM,
             "heart_rate_samples": {"23:15": 58, "02:00": 47, "05:30": 52}}
+
+
+# Each stage lasts until the next mark; light (N1 and N2) adds up to 240 min, deep 90 and REM 90, as the totals say.
+HYPNOGRAM = {"23:10": 0, "23:20": 3, "00:20": 4, "01:50": 1, "02:35": 2, "02:40": 3, "04:35": 0, "04:50": 1,
+             "05:35": 3, "06:35": 5, "06:40": 0}
 
 
 def polar_recharge(day):
@@ -278,4 +283,71 @@ def test_mcp_reads_polar_nights_and_can_sync_them(client, app, polar):
     assert tool("sync_polar", {})["nights_synced"] == 2
     day = tool("get_health_day", {"day": today().isoformat(), "include_raw": True})
     assert day["summary"]["sleep"]["source"] == "polar" and day["raw_polar"]["sleep"]["sleep_score"] == 81
-    assert day["raw_polar"]["sleep"]["hypnogram"] == "[2 samples omitted]"
+    assert day["raw_polar"]["sleep"]["hypnogram"] == "[11 samples omitted]"
+
+
+def test_the_hypnogram_becomes_timed_stages_that_match_polars_totals():
+    day = today().isoformat()
+    night = night_detail(polar_sleep(day))
+    assert night["start"] == "23:10" and night["end"] == "06:55" and round(night["length"]) == 465
+    stages = [(seg["stage"], round(seg["to"] - seg["from"])) for seg in night["segments"]]
+    # N1 at 02:35 and N2 at 02:40 are both light sleep, joined into one stretch.
+    assert stages == [("awake", 10), ("light", 60), ("deep", 90), ("rem", 45), ("light", 120), ("awake", 15),
+                      ("rem", 45), ("light", 60), ("unknown", 5), ("awake", 16)]
+    assert night["heart"][1] == [169.8, 47]  # 02:00 is 169.8 minutes after 23:10:12
+    assert stage_check(polar_sleep(day)) == "matches Polar's stage totals"
+    assert stage_check({**polar_sleep(day), "deep_sleep": 1800}).startswith("differs")
+    assert night_detail({"sleep_start_time": "nonsense"}) is None
+
+
+def test_a_day_shows_the_night_by_stage(client, app, polar, garmin):
+    link(client)
+    page = client.get("/health").text
+    assert 'id="sleep-heading">Sleep</h2>' in page and "7h 05m <small>asleep</small>" in page
+    assert "23:10–06:55 · score 81 · sleep charge usual · from your Polar" in page
+    assert page.count('class="hypno-row"') == 4 and page.count('class="sseg s-light"') == 3
+    assert 'data-tip="00:20–01:50 · Deep · 1h 30m"' in page and "Heart rate<small>avg 52</small><small>low 47</small>" in page
+    assert "Not recognised" in page and "Every stage" in page  # the table view, with Polar's unscored 5 minutes
+    assert '<span>Deep</span><b>1h 30m</b><small>20%</small>' in page  # share of 465 minutes in bed after falling asleep
+    # Garmin nights have stage totals but no timeline.
+    assert client.post("/api/garmin/key", json={"api_key": KEY}).status_code == 200
+    earlier = today() - timedelta(days=4)
+    client.post("/api/garmin/sync", json={"start": earlier.isoformat(), "end": earlier.isoformat()})
+    page = client.get(f"/health?start={earlier}&end={earlier}").text
+    assert "from your Garmin" in page and "Garmin’s nights show totals only" in page and 'class="hypno"' not in page
+    assert "<span>REM</span><b>1h 40m</b>" in page
+    # Settings says whether the timeline adds up to Polar's own totals.
+    assert "Stage timeline matches Polar&#39;s stage totals (2 nights)" in client.get("/settings").text
+
+
+def test_longer_periods_chart_each_nights_stages(client, app, polar, garmin):
+    link(client)
+    client.post("/api/garmin/key", json={"api_key": KEY})
+    client.post("/api/garmin/sync", json={"days": 7})
+    page = client.get("/health?period=7").text
+    assert "<h3>Sleep</h3>" in page and page.count('class="sleep-stack"') == 7  # Polar's 2 nights, Garmin's for the rest
+    assert 'class="sstack s-deep" data-pos="bottom:0.00%' in page and "7h 24m asleep on average over 7 nights" in page  # (2 × 425 + 5 × 452) / 7
+    assert "7h 05m<small> asleep</small>" in page
+
+
+def test_dates_can_be_stepped_and_picked(client, app, polar, garmin):
+    link(client)
+    day = today()
+    yesterday = day - timedelta(days=1)
+    page = client.get("/health").text
+    assert '<input type="date" id="health-date" value="%s" max="%s" data-days="1"' % (day, day) in page
+    assert f'href="/health?start={yesterday}&amp;end={yesterday}" aria-label="Previous day"' in page
+    assert 'aria-disabled="true" aria-label="Next day"' in page and "date-today" not in page
+    page = client.get(f"/health?start={yesterday}&end={yesterday}").text
+    assert "<span>Yesterday</span>" in page and f'href="/health?start={day}&amp;end={day}" aria-label="Next day"' in page
+    assert 'class="link-btn date-today" href="/health?period=1"' in page
+    # Week, Month and 90 days keep the chosen date as their last day; Day is still marked as chosen.
+    assert f'href="/health?start={yesterday - timedelta(days=6)}&amp;end={yesterday}" >Week</a>' in page
+    assert f'href="/health?start={yesterday}&amp;end={yesterday}" aria-current="page">Day</a>' in page
+    week = client.get(f"/health?start={day - timedelta(days=13)}&end={day - timedelta(days=7)}").text
+    assert f"Up to {(day - timedelta(days=7)):%a} {(day - timedelta(days=7)).day}" in week
+    assert f'href="/health?start={day - timedelta(days=6)}&amp;end={day}" aria-label="Next week"' in week
+    assert '>Week</a>' in week and 'aria-current="page">Week</a>' in week
+    # Nothing after today: the next step stops at today.
+    late = client.get(f"/health?start={day - timedelta(days=9)}&end={day - timedelta(days=3)}").text
+    assert f'href="/health?start={day - timedelta(days=6)}&amp;end={day}" aria-label="Next week"' in late
