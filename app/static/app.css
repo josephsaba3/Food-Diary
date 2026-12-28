@@ -433,6 +433,17 @@ a.wk-row:hover{background:var(--softer)}
 .bar.im .vig{position:absolute;left:0;right:0;bottom:0;border-radius:0 0 1px 1px;background:#6FA48C}
 .col:hover .bar.im .vig{background:var(--green)}
 .col.sel .bar.im .vig{background:var(--green-dark)}
+/* fitness score: fitness in the house green over fatigue in blue; dots mark only the selected day */
+.charts{--fatigue:#3D8AE0}
+.fitness-tiles{margin-top:12px}
+.fitness>.hint{margin-top:10px}
+.fit-lines path{stroke-width:2;opacity:1}.fit-lines .fatigue{stroke:var(--fatigue)}
+[data-metric=fit] .gl span{right:auto;left:0}  /* keep the newest day clear of the labels */
+.dot.fitness,.dot.fatigue{visibility:hidden}
+.col.sel .dot.fitness,.col.sel .dot.fatigue{visibility:visible}
+.col.sel .dot.fatigue{background:var(--fatigue)}
+.key .key-fitness,.key .key-fatigue{width:14px;height:3px}
+.key-fitness{background:var(--green)}.key-fatigue{background:var(--fatigue)}
 .key-vig{background:#6FA48C}.key-mod{background:#A9C6B8}
 .act{position:absolute;left:50%;width:7px;height:7px;margin-left:-3.5px;border-radius:50%;background:var(--bg);border:1.5px solid var(--green)}
 .gap{display:block}

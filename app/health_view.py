@@ -7,6 +7,8 @@ a resting heart rate. Averages use worn days only.
 import math
 from datetime import date, timedelta
 
+from . import fitness
+
 PERIODS = (1, 7, 30, 90)
 DEFAULT_PERIOD = 1
 MAX_DAYS = 93
@@ -344,8 +346,8 @@ def nice_steps_top(peak):
     return top, [v for v in range(step, top + 1, step)]
 
 
-def build(health_days, start, end, today):
-    """health_days: list from garmin.health_range (one per date, oldest first)."""
+def build(health_days, start, end, today, scores=()):
+    """health_days: list from garmin.health_range (one per date, oldest first); scores: from garmin.fitness_days."""
     days = []
     for raw in health_days:
         s = raw["summary"]
@@ -464,6 +466,7 @@ def build(health_days, start, end, today):
         if sleep_cols[i] and x["sleep"]:
             col["aria"] = x["short"] + f", {x['sleep']} asleep" + ("" if x["worn"] else ", no other readings")
         columns.append(col)
+    fit_chart, fit_days = fitness_columns(days, columns, scores)
 
     charts = {
         "steps_lines": [{"bottom": pct(v, 0, steps_top), "label": f"{v // 1000}k"} for v in steps_lines],
@@ -475,6 +478,7 @@ def build(health_days, start, end, today):
         "axis": axis_labels(days, n) if n else [],
         "dense": n > 45,
         "sleep": sleep_chart,
+        "fit": fit_chart,
     }
 
     # Daily log: newest first, runs of unworn days collapsed into one row.
@@ -509,11 +513,100 @@ def build(health_days, start, end, today):
                "steps": x["steps"], "rhr": x["rhr"], "stress": x["stress"], "bb_high": x["bb_high"], "bb_low": x["bb_low"],
                "workout": x["workout"], "summary": x["summary"], "activities": x["activities"], "sleep": x["sleep"],
                "intensity": x["intensity"], "workouts": [workout_card(a) for a in x["activities"]],
-               "synced_at": x["synced_at"]} for x in days]
+               "synced_at": x["synced_at"], "fit": fit} for x, fit in zip(days, fit_days)]
 
     return {"start": start, "end": end, "label": range_label(start, end), "days": days, "n": n,
             "worn_count": len(worn), "averages": averages, "selected": selected, "columns": columns,
-            "charts": charts, "rows": rows, "log_preview": LOG_PREVIEW, "client": client}
+            "fit": fit_days, "charts": charts, "rows": rows, "log_preview": LOG_PREVIEW, "client": client}
+
+
+# ---- fitness score (worked out from the workouts, see fitness.py) ------------------
+
+def one_place(value):
+    """One decimal, with a real minus sign and never "−0.0"."""
+    text = f"{value:.1f}"
+    return "0.0" if text == "-0.0" else text.replace("-", "−")
+
+
+def _signed(value):
+    text = one_place(value)
+    return text if text.startswith("−") or text == "0.0" else "+" + text
+
+
+def _load_scale(peak):
+    """The top of a chart and its gridlines, for loads from a fraction of a point to a few hundred."""
+    unit = 10 ** math.floor(math.log10(max(peak, 1)))
+    step = next(unit * m for m in (0.5, 1, 2, 5) if peak <= unit * m * 4)
+    count = max(2, math.ceil(peak / step))
+    return step * count, [step * n for n in range(1, count + 1)]
+
+
+def fitness_columns(days, columns, scores):
+    """Day by day: each day's load as a bar, fitness and fatigue as two lines on one scale. Adds to columns and
+    returns the charts with each day's figures as text (None before the score starts)."""
+    by_day = {s["day"]: s for s in scores}
+    shown = [by_day.get(x["date"]) for x in days]
+    known = [s for s in shown if s]
+    if not known:
+        return None, [None] * len(days)
+    n = len(days)
+    load_top, load_lines = _load_scale(max(s["load"] for s in known))
+    top, lines = _load_scale(max(max(s["fitness"], s["fatigue"]) for s in known))
+    paths, texts = {"fitness": [], "fatigue": []}, []
+    for i, (x, col, s) in enumerate(zip(days, columns, shown)):
+        if not s:
+            texts.append(None)
+            continue
+        text = {k: one_place(s[k]) for k in ("load", "fitness", "fatigue", "form")}
+        texts.append(text)
+        col["load_h"] = pct(s["load"], 0, load_top) if s["load"] else None
+        col["load_aria"] = f"{x['short']}, load {text['load']}"
+        col["fit_aria"] = f"{x['short']}, fitness {text['fitness']}, fatigue {text['fatigue']}, form {text['form']}"
+        for key, path in paths.items():
+            y = col[f"{key}_y"] = pct(s[key], 0, top)
+            path.append(f"{'L' if path else 'M'}{(i + 0.5) / n * 300:.1f} {100 - y:.1f}")
+    grid = lambda values, peak: [{"bottom": pct(v, 0, peak), "label": f"{v:g}"} for v in values]
+    return {"load_lines": grid(load_lines, load_top), "lines": grid(lines, top), "since": short(fitness.START) if len(known) < n else None,
+            "fitness_path": " ".join(paths["fitness"]), "fatigue_path": " ".join(paths["fatigue"])}, texts
+
+
+def fitness_view(scores, start, end, today, unsynced=0):
+    """The Fitness score tiles, as they stood at the end of the period shown (so far, for today)."""
+    if not scores or scores[-1]["day"] != end:
+        return None  # before the score starts
+    last, period = scores[-1], [s for s in scores if s["day"] >= start]
+    n = (end - start).days + 1
+    names = [w["name"] or _label(w["type"]) or "Workout" for w in last["workouts"]]
+    if n == 1:
+        subs = ("42-day average load", "7-day average load")
+        label, total = "Load", last["load"]
+        load_sub = (names[0] if len(names) == 1 else f"{len(names)} workouts" if names else
+                    "No workout yet today" if end == today else "No workout")
+    else:
+        before = {"fitness": fitness.START_FITNESS, "fatigue": fitness.START_FATIGUE}
+        if len(scores) > len(period):
+            before = scores[-len(period) - 1]
+        subs = tuple(f"{_signed(last[k] - before[k])} in {'this day' if len(period) == 1 else f'{len(period)} days'}"
+                     for k in ("fitness", "fatigue"))
+        label, total = "Load, all days", sum(s["load"] for s in period)
+        count = sum(len(s["workouts"]) for s in period)
+        load_sub = f"{count} {'workout' if count == 1 else 'workouts'}"
+    notes = []
+    missing = [name for s in scores for name in s["missing_legs"]]
+    if missing:
+        notes.append(f"Not counted, because Garmin hasn’t shared the separate legs: {', '.join(missing)}.")
+    if unsynced:
+        notes.append(f"{unsynced} {'day' if unsynced == 1 else 'days'} since {short(fitness.START)} "
+                     f"{'hasn’t' if unsynced == 1 else 'haven’t'} been synced, so any workouts then aren’t counted.")
+    return {"when": "So far today" if end == today else f"At the end of {short(end)}",
+            "tiles": [{"label": "Fitness", "value": one_place(last["fitness"]), "sub": subs[0]},
+                      {"label": "Fatigue", "value": one_place(last["fatigue"]), "sub": subs[1]},
+                      {"label": "Form", "value": one_place(last["form"]), "sub": "Fitness − fatigue, day before"},
+                      {"label": label, "value": one_place(total), "sub": load_sub}],
+            "loads": [{"name": name, "load": one_place(w["load"])} for name, w in zip(names, last["workouts"])]
+            if n == 1 and len(names) > 1 else [],
+            "notes": notes, "since": f"{fitness.START.day} {fitness.START:%b %Y}",
+            "resting": fitness.RESTING_HR, "threshold": fitness.THRESHOLD_HR}
 
 
 # ---- water (from the diary, not the watch) ---------------------------------------

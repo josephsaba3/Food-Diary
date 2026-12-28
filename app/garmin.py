@@ -19,9 +19,9 @@ from datetime import date, datetime, timedelta, timezone
 
 import requests
 from cryptography.fernet import Fernet, InvalidToken
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 
-from . import polar
+from . import fitness, polar
 from .models import AuthRecord, GarminAccount, HealthActivity, HealthDay, HealthTimeline, utcnow
 
 BASE_URL = os.getenv("GARMIN_PERSONAL_API_BASE_URL", "https://personal.connectapi.garmin.com").rstrip("/")
@@ -36,6 +36,7 @@ REQUEST_GAP = float(os.getenv("GARMIN_REQUEST_GAP", "1"))    # seconds between r
 QUICK_GAP = 0.3        # ...and in a sync someone is waiting on
 BACKOFF = (60, 120, 240, 480, 900, 900)  # waits when Garmin says to slow down: about 45 minutes in all
 MAX_HISTORY_DAYS = 731 # Two years.
+RECHECK_DAYS = 28      # A sync up to today or yesterday lists this many days' workouts again, for late and edited ones.
 SLOT_MINUTES = 15     # Heart rate, Body Battery, stress and steps are kept through the day in slots this long.
 TIMELINE_VERSION = 2  # Bump when timelines gain data, so downloads fetch older days again.
 ACCOUNT_TIMELINE_VERSION = 3  # ...and this one marks days fetched with the Garmin account (steps and stress)
@@ -312,6 +313,15 @@ def summarize_activity(activity):
     })
 
 
+def leg_activity(detail):
+    """One leg of a triathlon as the activity list would give it. Legs are only served one by one, in another shape."""
+    if not isinstance(detail, dict) or not isinstance(detail.get("summaryDTO"), dict):
+        return None
+    numbers = detail["summaryDTO"]
+    return {**numbers, "activityId": detail.get("activityId"), "activityName": detail.get("activityName"),
+            "activityType": detail.get("activityTypeDTO"), "aerobicTrainingEffect": numbers.get("trainingEffect")}
+
+
 def summarize_laps(splits, kind=""):
     """Garmin's laps for one workout, compact: auto laps (each km of a run, each 5 km of a ride, as the watch
     is set) or a pool swim's intervals with their lengths. None when the answer isn't readable."""
@@ -520,6 +530,19 @@ def activities_between(session, start, end):
     rows = session.scalars(select(HealthActivity).where(HealthActivity.day >= start, HealthActivity.day <= end)
                            .order_by(HealthActivity.day, HealthActivity.activity_id)).all()
     return [json.loads(row.summary) for row in rows]
+
+
+def fitness_days(session, end):
+    """The fitness score for every day from its start to `end`, from the workouts cached now."""
+    return fitness.series(activities_between(session, fitness.START, end), end)
+
+
+def unsynced_days(session, start, end):
+    """How many days in a range have never been synced, so any workouts on them are unknown."""
+    if end < start:
+        return 0
+    return (end - start).days + 1 - session.scalar(select(func.count()).select_from(HealthDay)
+                                                   .where(HealthDay.day >= start, HealthDay.day <= end))
 
 
 def health_day(session, day, include_raw=False):
@@ -786,7 +809,8 @@ class GarminLink:
         if not self.lock.acquire(blocking=False):
             raise GarminError("A Garmin sync is already running. Try again in a minute.")
         try:
-            return self._sync(start, end)
+            recheck = today - timedelta(days=RECHECK_DAYS - 1)
+            return self._sync(start, end, workouts_from=min(start, recheck) if end >= today - timedelta(days=1) else start)
         finally:
             self.lock.release()
 
@@ -1041,6 +1065,60 @@ class GarminLink:
         self.laps_account = laps is not None
         return laps
 
+    def _activity(self, activity_id):
+        """One activity's own page of data, from the Personal API or else the signed-in Garmin account, or None."""
+        try:
+            data = self._get(f"/activity-service/activity/{activity_id}")
+            if isinstance(data, dict):
+                return data
+        except ApiError as error:
+            if error.status in (0, 429) or error.fatal:
+                return None
+            log.info("Garmin's Personal API didn't share activity %s: %s", activity_id, detail(error))
+        client = self._account()
+        if client is None or not hasattr(client, "get_activity"):
+            return None
+        try:
+            data = self._paced(lambda: self._account_call(lambda: client.get_activity(activity_id)))
+        except _SignedOut:
+            self.account_client = None
+            return None
+        except ApiError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _legs(self, parent):
+        """A triathlon's swim, bike and run (not the transitions), or None unless Garmin gave every one.
+        The activity list only has the whole race, which names its legs on its own page."""
+        ids = dig(self._activity(parent["id"]) or {}, "metadataDTO", "childIds")
+        legs = []
+        for leg_id in ids if isinstance(ids, list) else []:
+            raw = leg_activity(self._activity(leg_id))
+            leg = summarize_activity(raw) if raw else {}
+            if not leg.get("id") or not leg.get("date"):
+                return None
+            if "transition" not in leg["type"].lower():
+                legs.append({**leg, "parent_id": parent["id"]})
+        return legs or None
+
+    def _add_legs(self, summaries, stored):
+        """Put each triathlon's legs beside it, asking Garmin again only when the race itself has changed."""
+        listed = {s["id"]: s for s in summaries}
+        for parent in [s for s in summaries if fitness.is_parent(s)]:
+            before = stored.get(parent["id"], {})
+            legs = [stored[i] for i in before.get("leg_ids", []) if i in stored]
+            same = {k: v for k, v in before.items() if k not in ("leg_ids", "laps")} == parent
+            if not legs or not same:
+                legs = self._legs(parent) or legs
+            if legs:
+                parent["leg_ids"] = [leg["id"] for leg in legs]
+            for leg in legs:
+                if leg["id"] in listed:
+                    listed[leg["id"]]["parent_id"] = parent["id"]
+                else:
+                    summaries.append(dict(leg))
+        return summaries
+
     def _battery_reports(self, warnings, start, end):
         """Body Battery reports by date. Asks for the lowest and highest reading in each 15-minute interval
         (chunks=96); if Garmin's answer to that has no readable readings, falls back to the plain report."""
@@ -1068,7 +1146,8 @@ class GarminLink:
             reports = self._optional(warnings, "Body Battery", path, params)
         return {str(r["date"])[:10]: r for r in reports or [] if isinstance(r, dict) and r.get("date")}
 
-    def _sync(self, start, end, on_day=None, skip=frozenset()):
+    def _sync(self, start, end, on_day=None, skip=frozenset(), workouts_from=None):
+        workouts_from = workouts_from or start
         warnings, synced, activities_synced, stopped, skipped = [], 0, None, None, 0
         try:
             vo2_by_day = {}
@@ -1124,18 +1203,21 @@ class GarminLink:
             activities = []
             for page in range(20):
                 batch = self._get("/activitylist-service/activities/search/activities",
-                                  {"startDate": start.isoformat(), "endDate": end.isoformat(),
+                                  {"startDate": workouts_from.isoformat(), "endDate": end.isoformat(),
                                    "start": page * ACTIVITY_PAGE_SIZE, "limit": ACTIVITY_PAGE_SIZE}) or []
                 activities.extend(batch)
                 if len(batch) < ACTIVITY_PAGE_SIZE:
                     break
             summaries = [s for s in (summarize_activity(raw) for raw in activities) if s.get("id") and s.get("date")]
-            with self.sessions() as db:  # laps don't change once a workout is saved: keep those already fetched
-                known = {a.activity_id: json.loads(a.summary).get("laps") for a in db.scalars(
-                    select(HealthActivity).where(HealthActivity.activity_id.in_([s["id"] for s in summaries])))}
-            for summary in summaries:
-                laps = known.get(summary["id"])
-                if laps is None and summary.get("distance_km"):
+            with self.sessions() as db:
+                stored = {a.activity_id: json.loads(a.summary) for a in db.scalars(select(HealthActivity).where(
+                    or_(HealthActivity.day.between(workouts_from, end),
+                        HealthActivity.activity_id.in_([s["id"] for s in summaries]))))}
+            summaries = self._add_legs(summaries, stored)
+            for summary in summaries:  # laps don't change once a workout is saved: keep those already fetched
+                laps = stored.get(summary["id"], {}).get("laps")
+                asked = summary["id"] in stored and summary["date"] < start.isoformat()
+                if laps is None and summary.get("distance_km") and not asked:
                     laps = self._laps(summary["id"], summary.get("type"))
                 if laps is not None:
                     summary["laps"] = laps
@@ -1146,11 +1228,11 @@ class GarminLink:
                     db.merge(HealthActivity(activity_id=summary["id"], day=date.fromisoformat(summary["date"]),
                                             summary=json.dumps(summary), synced_at=utcnow()))
                 # Activities deleted in Garmin Connect disappear here too.
-                stale = delete(HealthActivity).where(HealthActivity.day >= start, HealthActivity.day <= end)
+                stale = delete(HealthActivity).where(HealthActivity.day >= workouts_from, HealthActivity.day <= end)
                 if kept:
                     stale = stale.where(HealthActivity.activity_id.not_in(kept))
                 db.execute(stale)
-            activities_synced = len(kept)
+            activities_synced = sum(s["date"] >= start.isoformat() for s in summaries)
         except (ApiError, GarminError) as error:
             if isinstance(error, ApiError):
                 log.error("Garmin sync of %s to %s stopped after %d days: %s", start, end, synced, detail(error))

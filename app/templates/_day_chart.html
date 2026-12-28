@@ -9,6 +9,7 @@
   {% endfor %}
 </section>
 
+{% if fit %}{% include "_fitness.html" %}{% endif %}
 {% if sleep %}{% include "_sleep.html" %}{% endif %}
 
 <section class="health-section day-chart" id="timeline" data-day="{{ t.iso }}" data-start="{{ t.start }}" data-end="{{ t.end }}" aria-labelledby="day-heading">

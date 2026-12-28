@@ -34,6 +34,7 @@
 
   {% if not v.worn_count %}
   <p class="health-nothing">No watch readings for {{ 'this day' if v.n == 1 else 'these days' }}. {% if garmin.connected %}If you wore your watch, sync to bring them in.{% else %}Link Garmin again in <a href="/settings#garmin">Settings</a> to bring in more days.{% endif %}</p>
+  {% if fit %}{% include "_fitness.html" %}{% endif %}
   {% if sleep %}{% include "_sleep.html" %}{% endif %}
   {% include "_water.html" %}
   {% elif v.n == 1 %}
@@ -51,6 +52,7 @@
     <div class="coverage-head"><p>Watch worn</p><p class="muted">{{ v.worn_count }} of {{ v.n }} days · averages use worn days only</p></div>
     <div class="coverage-strip" aria-hidden="true">{% for x in v.days %}<i class="{{ 'on' if x.worn else '' }}"></i>{% endfor %}</div>
   </section>
+  {% if fit %}{% include "_fitness.html" %}{% endif %}
   {% include "_water.html" %}
 
   {% set sel = v.days[v.selected] %}
@@ -63,7 +65,9 @@
         <a class="btn compact" id="sel-view" href="/?date={{ sel.iso }}">View day</a>
       </div>
       <div class="charts{{ ' dense' if c.dense else '' }}">
-        {% macro value(metric, x) -%}
+        {% macro value(metric, x, fit) -%}
+          {%- if metric in ('load', 'fit') -%}{% if not fit %}<span class="no-reading">Not scored yet</span>{% elif metric == 'load' %}{{ fit.load }}{% else %}{{ fit.fitness }}<small> fatigue {{ fit.fatigue }} · form {{ fit.form }}</small>{% endif %}
+          {%- else -%}
           {%- if metric == 'sleep' -%}{% if x.sleep %}{{ x.sleep }}<small> asleep</small>{% else %}<span class="no-reading">No readings</span>{% endif %}
           {%- elif not x.worn -%}<span class="no-reading">No readings</span>
           {%- elif metric == 'steps' -%}{{ '{:,}'.format(x.steps) if x.steps is not none else '–' }}<small> steps</small>
@@ -71,10 +75,11 @@
           {%- elif metric == 'im' -%}{% if x.intensity %}{{ x.intensity.total }}<small> min</small>{% else %}<span class="no-reading">No readings</span>{% endif %}
           {%- elif metric == 'stress' -%}{{ x.stress if x.stress is not none else '–' }}<small> avg</small>
           {%- else -%}{% if x.bb_high is not none %}{{ x.bb_low }}–{{ x.bb_high }}{% else %}–{% endif %}<small> low–high</small>{%- endif -%}
+          {%- endif -%}
         {%- endmacro %}
-        {% for metric, title in (("steps", "Steps"), ("im", "Intensity minutes"), ("rhr", "Resting heart rate"), ("stress", "Stress"), ("bb", "Body Battery"), ("sleep", "Sleep")) if metric != 'sleep' or c.sleep %}
+        {% for metric, title in (("steps", "Steps"), ("im", "Intensity minutes"), ("rhr", "Resting heart rate"), ("stress", "Stress"), ("bb", "Body Battery"), ("sleep", "Sleep"), ("fit", "Fitness"), ("load", "Workout load")) if (metric != 'sleep' or c.sleep) and (metric not in ('fit', 'load') or c.fit) %}
         <div class="hchart" data-metric="{{ metric }}">
-          <div class="chead"><h3>{{ title }}</h3><p class="cval" data-value="{{ metric }}">{{ value(metric, sel) }}</p></div>
+          <div class="chead"><h3>{{ title }}</h3><p class="cval" data-value="{{ metric }}">{{ value(metric, sel, v.fit[v.selected]) }}</p></div>
           <div class="plot">
             {% if metric == 'steps' %}{% for g in c.steps_lines %}<div class="gl" data-pos="bottom:{{ '%.2f'|format(g.bottom) }}%"><span>{{ g.label }}</span></div>{% endfor %}
               {% if c.steps_avg is not none %}<div class="avgl" data-pos="bottom:{{ '%.2f'|format(c.steps_avg) }}%"></div>{% endif %}
@@ -84,15 +89,19 @@
             {% elif metric == 'stress' %}<div class="gl" data-pos="bottom:75%"><span>75 high</span></div><div class="gl" data-pos="bottom:25%"><span>25 rest</span></div>
             {% elif metric == 'sleep' %}{% for g in c.sleep.lines %}<div class="gl" data-pos="bottom:{{ '%.2f'|format(g.bottom) }}%"><span>{{ g.label }}</span></div>{% endfor %}
               {% if c.sleep.avg is not none %}<div class="avgl" data-pos="bottom:{{ '%.2f'|format(c.sleep.avg) }}%"></div>{% endif %}
+            {% elif metric in ('fit', 'load') %}{% for g in (c.fit.lines if metric == 'fit' else c.fit.load_lines) %}<div class="gl" data-pos="bottom:{{ '%.2f'|format(g.bottom) }}%"><span>{{ g.label }}</span></div>{% endfor %}
+              {% if metric == 'fit' %}<svg class="rhr-line fit-lines" viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden="true"><path class="fatigue" d="{{ c.fit.fatigue_path }}"/><path d="{{ c.fit.fitness_path }}"/></svg>{% endif %}
             {% else %}<div class="gl" data-pos="bottom:100%"><span>100</span></div><div class="gl" data-pos="bottom:50%"><span>50</span></div>{% endif %}
             <div class="base"></div>
             <div class="cols">
-              {% for col in v.columns %}<button class="col{{ ' sel' if col.i == v.selected else '' }}" type="button" data-i="{{ col.i }}" {% if metric != 'steps' %}tabindex="-1"{% endif %} aria-label="{{ col.aria }}">
+              {% for col in v.columns %}<button class="col{{ ' sel' if col.i == v.selected else '' }}" type="button" data-i="{{ col.i }}" {% if metric != 'steps' %}tabindex="-1"{% endif %} aria-label="{{ (col.fit_aria if metric == 'fit' else col.load_aria if metric == 'load')|default(col.aria, true) }}">
                 {%- if metric == 'steps' and col.steps_h is not none %}<span class="bar" data-pos="height:{{ '%.2f'|format(col.steps_h) }}%"></span>{% if col.workout %}<span class="act" data-pos="bottom:calc({{ '%.2f'|format(col.steps_h) }}% + 4px)"></span>{% endif %}
                 {%- elif metric == 'rhr' and col.rhr_y is not none %}<span class="dot" data-pos="bottom:{{ '%.2f'|format(col.rhr_y) }}%"></span>
                 {%- elif metric == 'im' and col.im_h is not none %}<span class="bar im" data-pos="height:{{ '%.2f'|format(col.im_h) }}%">{% if col.im_vig_h %}<span class="vig" data-pos="height:{{ '%.2f'|format(col.im_vig_h / col.im_h * 100 if col.im_h else 0) }}%"></span>{% endif %}</span>
                 {%- elif metric == 'stress' and col.stress_h is not none %}<span class="bar" data-pos="height:{{ '%.2f'|format(col.stress_h) }}%"></span>
                 {%- elif metric == 'sleep' and col.sleep %}<span class="sleep-stack">{% for p in col.sleep %}<span class="sstack s-{{ p.stage }}" data-pos="bottom:{{ '%.2f'|format(p.bottom) }}%;height:{{ '%.2f'|format(p.height) }}%"></span>{% endfor %}</span>
+                {%- elif metric == 'fit' and col.fitness_y is defined %}<span class="dot fatigue" data-pos="bottom:{{ '%.2f'|format(col.fatigue_y) }}%"></span><span class="dot fitness" data-pos="bottom:{{ '%.2f'|format(col.fitness_y) }}%"></span>
+                {%- elif metric == 'load' and col.load_h %}<span class="bar" data-pos="height:{{ '%.2f'|format(col.load_h) }}%"></span>
                 {%- elif metric == 'bb' and col.bb %}<span class="bar range" data-pos="bottom:{{ '%.2f'|format(col.bb[0]) }}%;height:{{ '%.2f'|format(col.bb[1]) }}%"></span>
                 {%- else %}<span class="gap"></span>{% endif -%}
               </button>{% endfor %}
@@ -102,6 +111,7 @@
           {% if metric == 'bb' %}<p class="hint">Each bar runs from the day’s lowest to its highest.</p>{% endif %}
           {% if metric == 'sleep' %}<p class="hint">The night before each day, by stage{% if c.sleep.avg_text %} · {{ c.sleep.avg_text }} asleep on average over {{ c.sleep.nights }} {{ 'night' if c.sleep.nights == 1 else 'nights' }}{% endif %}.
             <span class="key"><i class="swatch s-deep"></i>Deep</span> <span class="key"><i class="swatch s-light"></i>Light</span> <span class="key"><i class="swatch s-rem"></i>REM</span> <span class="key"><i class="swatch s-awake"></i>Awake</span></p>{% endif %}
+          {% if metric == 'fit' %}<p class="hint"><span class="key"><i class="key-fitness"></i>Fitness</span> <span class="key"><i class="key-fatigue"></i>Fatigue</span>{% if c.fit.since %} · Scored from {{ c.fit.since }}{% endif %}</p>{% endif %}
           {% if metric == 'im' %}<p class="hint">{% if c.im_note %}{{ c.im_note }} {% endif %}<span class="key"><i class="key-vig"></i>Vigorous</span> <span class="key"><i class="key-mod"></i>Moderate</span></p>{% endif %}
         </div>
         {% endfor %}
