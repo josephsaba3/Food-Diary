@@ -124,6 +124,7 @@ class FakeGarmin:
         self.activities, self.calls, self.wrapped_sleep, self.empty_days = None, [], True, set()
         self.chunks_unreadable = False  # Body Battery with chunks=96 answers in a shape the parser can't read
         self.splits = None  # each workout's laps, when the Personal API shares them
+        self.details = {}  # activities' own pages by id, which name a triathlon's legs
 
     def exchange(self, api_key):
         if api_key != self.valid_key:
@@ -161,9 +162,11 @@ class FakeGarmin:
         if path == "/activitylist-service/activities/search/activities":
             if self.activities is not None:
                 return self.activities[params["start"]:params["start"] + params["limit"]]
-            run = {**RUN, "activityId": RUN["activityId"] + date.fromisoformat(params["startDate"]).toordinal(),
-                   "startTimeLocal": RUN["startTimeLocal"].format(day=params["startDate"])}
+            run = {**RUN, "activityId": RUN["activityId"] + date.fromisoformat(params["endDate"]).toordinal(),
+                   "startTimeLocal": RUN["startTimeLocal"].format(day=params["endDate"])}
             return [run] if params["start"] == 0 else []
+        if path.rpartition("/")[2] in self.details:
+            return self.details[path.rpartition("/")[2]]
         if path.startswith("/activity-service/activity/") and path.endswith("/splits") and self.splits is not None:
             return self.splits
         raise ApiError(404)
@@ -307,6 +310,7 @@ def test_sync_reuses_and_renews_tokens_and_fills_the_diary(client, app, account)
     client.post("/api/garmin/key", json={"api_key": KEY})
     day = today()
     account.wrapped_sleep = False
+    account.activities = [{**RUN, "startTimeLocal": f"{day - timedelta(days=1)} 06:15:00"}]
     result = client.post("/api/garmin/sync", json={"days": 2}).json()
     assert result["days_synced"] == 2 and result["activities_synced"] == 1 and result["warnings"] == []
     assert len(account.issued) == 1  # the token from linking is reused
@@ -552,7 +556,7 @@ def test_health_page_states(client, app, account):
     page = client.get("/health?period=30").text
     assert "26 of 30 days" in page and "Steps per day" in page and "11,234" in page and "49.0" in page
     assert "No watch readings · 3 days" in page  # today and the two days before collapse into one row
-    assert page.count("class=\"col sel\"") == 6  # the latest worn day is selected in all six charts (sleep too)
+    assert page.count("class=\"col sel\"") == 8  # the latest worn day is selected in all eight charts (sleep and fitness too)
     # Intensity minutes: vigorous minutes count twice, as in Garmin Connect (20 moderate + 2 × 35 vigorous).
     assert "<h3>Intensity minutes</h3>" in page and "90<small> min</small>" in page and "2,340 in these 30 days" in page
     assert "546 a week on average" in page and 'class="vig"' in page

@@ -613,10 +613,10 @@ if (health && $("#health-data")) {
   const label = value => value ? String(value).replace(/_/g, " ").toLowerCase().replace(/^./, c => c.toUpperCase()) : "";
   const shortDate = iso => { const d = new Date(iso + "T00:00:00"); return d.toLocaleDateString("en-AU", {day:"numeric", month:"short"}); };
   function el(tag, className, text) { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; }
-  function setValue(node, value, unit) {
+  function setValue(node, value, unit, none = "No readings") {
     if (!node) return;  // a single day shows 15-minute charts instead
     node.replaceChildren();
-    if (value == null) { node.append(el("span", "muted no-reading", "No readings")); return; }
+    if (value == null) { node.append(el("span", "muted no-reading", none)); return; }
     node.append(String(value));
     if (unit) node.append(el("small", null, " " + unit));
   }
@@ -635,6 +635,9 @@ if (health && $("#health-data")) {
     setValue($('[data-value="stress"]'), worn ? (day.stress ?? "–") : null, "avg");
     setValue($('[data-value="bb"]'), worn ? (day.bb_high != null ? `${day.bb_low}–${day.bb_high}` : "–") : null, "low–high");
     setValue($('[data-value="sleep"]'), day.sleep, "asleep");
+    const fit = day.fit;
+    setValue($('[data-value="fit"]'), fit?.fitness, fit && `fatigue ${fit.fatigue} · form ${fit.form}`, "Not scored yet");
+    setValue($('[data-value="load"]'), fit?.load, null, "Not scored yet");
   }
   function select(i) { selected = i; show(i); }
   document.querySelectorAll(".col").forEach(col => {
@@ -667,6 +670,7 @@ if (health && $("#health-data")) {
     if (rc?.status) out.push(tile("Nightly Recharge", rc.status.charAt(0).toUpperCase() + rc.status.slice(1), null, join([rc.ans_charge != null ? `ANS ${rc.ans_charge > 0 ? "+" : ""}${rc.ans_charge}` : "", "Polar"])));
     if (cal?.active != null) out.push(tile("Active calories", fmt(cal.active), null, cal.total != null ? `${fmt(cal.total)} total` : ""));
     if (im) out.push(tile("Intensity minutes", im.total, null, `${im.moderate} moderate · ${im.vigorous} vigorous ×2`));
+    if (day.fit) out.push(tile("Fitness score", day.fit.fitness, null, `Fatigue ${day.fit.fatigue} · form ${day.fit.form}`), tile("Workout load", day.fit.load));
     if (s.respiration?.waking_avg != null) out.push(tile("Breathing", Math.round(s.respiration.waking_avg), "/min", "Awake average"));
     if (!(day.workouts || []).length) out.push(tile("Workouts", "None", null, "No activity recorded", true));
     return out;

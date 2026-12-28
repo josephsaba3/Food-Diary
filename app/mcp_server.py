@@ -1,5 +1,5 @@
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
@@ -8,7 +8,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
-from . import diary, garmin, polar as polar_api
+from . import diary, fitness, garmin, polar as polar_api
 from .schemas import MAX_WATER_ML, Category, MealInput, NoteInput
 
 TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
@@ -195,6 +195,28 @@ def build_mcp(settings, sessions, link, polar=None):
             raise ValueError("Choose up to 367 days, with the end on or after the start.")
         with sessions() as db:
             return garmin.activities_between(db, start, end)
+
+    @server.tool(annotations=read)
+    def get_fitness(start: date | None = None, end: date | None = None) -> dict:
+        """Read the fitness score for each day between two dates (default: the last 7 days), as the Health page shows it.
+
+        Each day, rest days included, has load (the day's workouts added up; an hour at 170 bpm is 100), fitness
+        (load averaged over about 42 days), fatigue (over about 7 days) and form (the day before's fitness minus
+        fatigue), with each workout's own load. It's worked out again from the cached Garmin workouts every time, from
+        1 August 2026 on; today's figures change as workouts come in. A triathlon counts through its legs:
+        missing_legs names any whose legs Garmin hasn't shared, which count as 0. unsynced_days counts days up to
+        yesterday never synced, treated as rest days. The heart rates used are estimates, not from a fitness test.
+        """
+        today = link.today()
+        end = min(end or today, today)
+        start = max(start or end - timedelta(days=6), fitness.START)
+        if end < start or (end - start).days > 366:
+            raise ValueError(f"Choose up to 367 days from {fitness.START} to today, with the end on or after the start.")
+        with sessions() as db:
+            days = garmin.fitness_days(db, end)
+            missing = garmin.unsynced_days(db, fitness.START, min(end, today - timedelta(days=1)))
+        return {"days": [{**d, "day": d["day"].isoformat()} for d in days if d["day"] >= start], "unsynced_days": missing,
+                "heart_rates": {"resting": fitness.RESTING_HR, "max": fitness.MAX_HR, "threshold": fitness.THRESHOLD_HR}}
 
     return server
 
