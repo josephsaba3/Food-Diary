@@ -115,3 +115,31 @@ class PushSubscribe(BaseModel):
 class PushEndpoint(BaseModel):
     model_config = ConfigDict(extra="ignore")
     endpoint: str = Field(min_length=12, max_length=2000)
+
+
+class Race(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=60)
+    date: date
+    goal: bool = False
+
+
+class Races(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    races: list[Race] = Field(max_length=8)
+
+
+class PastBuild(BaseModel):
+    """Fitness on the way to an earlier race, to draw behind this build: each point is [days before that race, fitness]."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    format: Literal["past-build-v1"]
+    name: str = Field(min_length=1, max_length=60)
+    date: date
+    points: list[tuple[Annotated[int, Field(ge=0, le=365)], Annotated[float, Field(ge=0, le=300, allow_inf_nan=False)]]] = Field(min_length=2, max_length=400)
+
+    @field_validator("points")
+    @classmethod
+    def in_order(cls, value):
+        if len({days for days, _ in value}) != len(value):
+            raise ValueError("Give each day before the race once.")
+        return sorted(value, key=lambda p: -p[0])

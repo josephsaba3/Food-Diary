@@ -38,7 +38,7 @@ def test_today_page_timeline_tiles_and_sheet_data(client):
     put(client, day, "lunch", food="Cheese toastie", time="12:30", symptoms="Bloating · severity 2/5 (mild)", symptom_status="reported")
     put(client, day - timedelta(days=1), "dinner", food="Minestrone, sourdough", time="18:30")
     page = client.get("/").text
-    assert "<h1>Today</h1>" in page and 'aria-current="date"' in page
+    assert '<h1 class="huge">Today</h1>' in page and 'aria-current="date"' in page
     # Food shows as chips; symptoms show as written; a blank asks how you felt.
     assert '<li class="chip">Rice Bubbles</li><li class="chip">Lactose-free milk</li>' in page
     assert "Bloating · severity 2/5 (mild)" in page and "How did you feel after?" in page
@@ -55,7 +55,7 @@ def test_today_page_timeline_tiles_and_sheet_data(client):
     # Another day: titled by weekday, no Now line, and the week strip moves by weeks.
     past = day - timedelta(days=9)
     other = client.get(f"/?date={past}").text
-    assert f"<h1>{past:%A}</h1>" in other and 'class="now-row"' not in other and 'aria-label="Next week"' in other
+    assert f'<h1 class="huge">{past:%A}</h1>' in other and 'class="now-row"' not in other and 'aria-label="Later days"' in other
 
 
 def test_often_have_suggestions_need_repeats(client):

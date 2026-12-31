@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from app import fitness, health_view
+from app import fitness, health_view, training_view
 from app.models import HealthActivity
 from tests.test_app import oauth_grant
 from tests.test_garmin import KEY, RUN, account, app, client, signin, today  # noqa: F401 (fixtures)
@@ -47,24 +47,39 @@ def test_load_without_heart_rate_goes_by_sport(kind, hourly):
     assert fitness.load(workout("2026-08-01", 30, None, kind)) == hourly / 2
 
 
-def test_page_figures_and_charts():
-    scores = fitness.series([workout(*w) for w in WORKOUTS], date(2026, 12, 28))[:-1]
+def test_training_page_model():
+    done = [{**workout(*w), "id": n, "name": "Session"} for n, w in enumerate(WORKOUTS)]
+    scores = fitness.series(done, date(2026, 12, 28))[:-1]
     start, end = date(2026, 7, 20), date(2026, 12, 27)
-    fit = health_view.fitness_view(scores, end, end, date(2026, 12, 28))
-    assert [t["value"] for t in fit["tiles"]] == ["1.2", "2.7", "−0.5", "10.3"] and fit["when"] == "At the end of Sun 27 Dec"
-    week = health_view.fitness_view(scores, end - timedelta(days=6), end, end)
-    assert week["tiles"][0]["sub"] == "+0.1 in 7 days" and week["when"] == "So far today"
-    assert health_view.fitness_view([], date(2026, 7, 20), date(2026, 7, 21), end) is None
+    view = training_view.training(scores, done, end, end + timedelta(days=1), unsynced=3)
+    assert [t["value"] for t in view["tiles"]] == ["1.2", "2.7", "−0.5"] and view["tiles"][0]["sub"] == "+0.1 in 7 days"
+    assert any("3 days since Sat 1 Aug haven’t been synced" in n for n in view["notes"])
+    trend = view["trend"]
+    assert len(trend["points"]) == 42 and trend["points"][-1] == "Sun 27 Dec: fitness 1.2, fatigue 2.7, form −0.5, load 10.3"
+    assert all(0 <= b["left"] <= 100 and 0 < b["height"] <= 100 for b in trend["bars"])
+    assert view["build"] is None and view["races"] == []
+    assert training_view.training([], [], end, end) is None
+    # The multi-day client data keeps each day's score for the day sheet.
     raw = [{"date": (start + timedelta(days=n)).isoformat(), "summary": {}, "activities": []} for n in range((end - start).days + 1)]
-    view = health_view.build(raw, start, end, end, scores)
-    assert view["fit"][0] is None and "fitness_y" not in view["columns"][0]  # before the score starts
-    assert view["fit"][-1] == {"load": "10.3", "fitness": "1.2", "fatigue": "2.7", "form": "−0.5"}
-    assert view["columns"][-1]["fit_aria"] == "Sun 27 Dec, fitness 1.2, fatigue 2.7, form −0.5"
-    assert all(0 <= c["fatigue_y"] <= 100 and 0 <= c["fitness_y"] <= 100 for c in view["columns"] if "fitness_y" in c)
+    days = health_view.build(raw, start, end, end, scores)["client"]
+    assert days[0]["fit"] is None and days[-1]["fit"] == {"load": "10.3", "fitness": "1.2", "fatigue": "2.7", "form": "−0.5"}
     for peak in (0, 0.3, 1.2, 7, 99, 100, 640):
         top, lines = health_view._load_scale(peak)
         assert top >= peak and lines[-1] == top and 2 <= len(lines) <= 4
     assert health_view.one_place(-0.04) == "0.0"
+
+
+def test_this_build_is_drawn_against_a_past_one():
+    today_ = date(2026, 12, 27)
+    scores = fitness.series([{**workout(*w), "id": n, "name": "Session"} for n, w in enumerate(WORKOUTS)], today_)
+    races = [{"name": "Warm-up", "date": date(2027, 2, 7), "goal": False}, {"name": "Goal", "date": date(2027, 3, 7), "goal": True}]
+    past = {"name": "Old race", "date": date(2020, 3, 1), "points": [[d, 50 - d / 4] for d in range(140, -1, -10)]}
+    view = training_view.training(scores, [], today_, today_, races=races, past=past)
+    assert [(r["name"], r["days"]) for r in view["races"]] == [("Warm-up", 42), ("Goal", 70)]
+    build = view["build"]
+    assert build["out"] == 70 and build["then"] in ("32", "33") and build["goal"]["name"] == "Goal"
+    assert [m["name"] for m in build["marks"]] == ["Warm-up"] and build["marks"][0]["left"] == pytest.approx(80)
+    assert build["dot"]["left"] == pytest.approx(50)
 
 
 RACE = {**RUN, "activityId": 900, "activityName": "Club Tri", "activityType": {"typeKey": "multi_sport"},
@@ -82,7 +97,7 @@ def test_triathlons_count_their_legs_and_not_the_race_itself(client, app, accoun
     day = today() - timedelta(days=1)
     account.activities = [{**RACE, "startTimeLocal": f"{day} 07:00:00"}]
     client.post("/api/garmin/sync", json={})
-    page = client.get(f"/health?start={day}&end={day}").text
+    page = client.get(f"/training?end={day}").text
     assert "Not counted, because Garmin hasn’t shared the separate legs: Club Tri." in page
     account.details = {"900": {"activityId": 900, "metadataDTO": {"childIds": [901, 902, 903]}},
                        "901": leg(901, "open_water_swimming", f"{day}T07:00:00.0", 20, 150),
@@ -96,8 +111,10 @@ def test_triathlons_count_their_legs_and_not_the_race_itself(client, app, accoun
         score = garmin.fitness_days(db, day)[-1]
     swim = 20 / 60 * 23.73 * 0.68 * math.exp(1.92 * 0.68)
     assert score["load"] == pytest.approx(swim + 39) and score["missing_legs"] == []
-    page = client.get(f"/health?start={day}&end={day}").text
-    assert "separate legs" not in page and "Load by workout: open_water_swimming" in page and "2 workouts" in page
+    page = client.get(f"/training?end={day}").text
+    assert "separate legs" not in page and f"load {score['load']:.1f}" in page
+    assert "/training/901" in page and "/training/903" in page
+    assert "Each leg has its own page" in client.get("/training/900").text and "What it did to your training" in client.get("/training/901").text
     # Kept without asking again, until the race changes; and kept if Garmin then won't answer.
     account.calls.clear()
     client.post("/api/garmin/sync", json={})
@@ -118,15 +135,14 @@ def test_late_edited_and_deleted_workouts_count_from_the_next_sync(client, app, 
     account.activities = [late]
     synced = client.post("/api/garmin/sync", json={"start": str(today()), "end": str(today())}).json()
     assert synced["activities_synced"] == 0 and synced["days_synced"] == 1  # it isn't in the days asked for, but it's kept
-    tile = '<span class="tile-label">Load</span><span class="tile-value">{}</span>'
-    page = lambda: client.get(f"/health?start={day}&end={day}").text
-    assert tile.format("100.0") in page() and "haven’t been synced" in page()
+    page = lambda: client.get(f"/training?end={day}").text
+    assert "load 100.0" in page() and "haven’t been synced" in page()
     account.activities = [{**late, "duration": 1800.0}]
     client.post("/api/garmin/sync", json={"start": str(today()), "end": str(today())})
-    assert tile.format("50.0") in page()
+    assert "load 50.0" in page()
     account.activities = []
     client.post("/api/garmin/sync", json={"start": str(today()), "end": str(today())})
-    assert tile.format("0.0") in page() and "No workout" in page()
+    assert "No workouts recorded yet" in page() and "load 50.0" not in page()
 
 
 def test_fitness_page_and_mcp_tool(client, app):
@@ -134,9 +150,11 @@ def test_fitness_page_and_mcp_tool(client, app):
         for n, (day, minutes, hr) in enumerate(WORKOUTS):
             db.add(HealthActivity(activity_id=n, day=date.fromisoformat(day), summary=json.dumps({**workout(day, minutes, hr), "id": n})))
     client.post("/api/garmin/key", json={"api_key": KEY})
-    page = client.get("/health?start=2026-08-05&end=2026-08-05").text
-    assert 'id="fitness-heading"' in page and "At the end of Wed 5 Aug" in page
-    assert 'id="fitness-heading"' not in client.get("/health?start=2026-07-31&end=2026-07-31").text
+    page = client.get("/training?end=2026-08-05").text
+    assert 'id="fitness-heading"' in page and "Wed 5 Aug: fitness" in page and "Back to today" in page
+    assert client.get("/training?end=2026-07-31").status_code == 200  # before the score starts
+    assert client.get("/training?span=91").text.count("load-bar") > 0
+    assert client.get("/training/99999").status_code == 404
     token = client.post("/oauth/token", data=oauth_grant(client)).json()["access_token"]
     headers = {"Authorization": "Bearer " + token, "Accept": "application/json, text/event-stream"}
 

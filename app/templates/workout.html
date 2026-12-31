@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% from "_ui.html" import sync_button, sync_messages, stat, gridlines, xaxis, facts %}
+{% block title %}{{ w.name if w else 'Workout' }} · Food diary{% endblock %}
+{% block sync %}{{ sync_button(garmin, polar, limited) }}{% endblock %}
+{% block content %}
+{% if not w %}
+<main id="main" class="page wide"><section class="card unlinked"><h1>That workout isn’t in the diary</h1><p>It may have been deleted in Garmin Connect.</p><a class="btn primary" href="/training">Back to Training</a></section></main>
+{% else %}
+{% set needs = not w.fetched or w.stale %}
+<main id="main" class="page wide workout" data-sync-root data-start="{{ day }}" data-end="{{ day }}">
+  <nav class="between" aria-label="Workouts">
+    <a class="link-btn quiet" href="/training">{{ icon('left', 20) }}Training</a>
+    <span class="between tight">{% if w.previous %}<a class="link-btn quiet" href="/training/{{ w.previous.id }}" aria-label="Previous: {{ w.previous.text }}">{{ icon('left', 20) }}<span class="wide-only">{{ w.previous.text }}</span></a>{% endif %}
+    {% if w.next %}<a class="link-btn quiet" href="/training/{{ w.next.id }}" aria-label="Next: {{ w.next.text }}"><span class="wide-only">{{ w.next.text }}</span>{{ icon('right', 20) }}</a>{% endif %}</span>
+  </nav>
+  {{ sync_messages(limited) }}
+  <section class="card workout-hero">
+    <div class="workout-top">
+      <div class="between"><div class="who"><span class="badge-icon" aria-hidden="true">{{ icon(w.icon, 28) }}</span><div><p class="eyebrow">{{ w.when }}</p><h1>{{ w.name }}</h1></div></div>{% if w.effect %}<span class="load-pill">Load {{ w.effect.load }}</span>{% endif %}</div>
+      <div class="tiles hero-tiles">{% for f in w.facts %}<div class="tile{{ ' full' if loop.first and w.facts|length % 2 else '' }}"><span class="tile-label">{{ f.label }}</span><span class="tile-value">{{ f.value }}</span>{% if f.sub %}<span class="tile-sub">{{ f.sub }}</span>{% endif %}</div>{% endfor %}</div>
+    </div>
+    <div class="workout-words"><h2>{{ w.headline }}</h2>{% if w.sentence %}<p class="lede">{{ w.sentence }}</p>{% endif %}{% if w.multisport %}<p class="lede">This is the whole event. Each leg has its own page, and its load is counted there.</p>{% endif %}</div>
+  </section>
+
+  {% if w.effect %}
+  <section class="card">
+    <h2>What it did to your training</h2>
+    {% if w.effect.shared %}<p class="hint">Fitness, fatigue and form move once a day, so these include the day’s {{ w.effect.shared }} other {{ 'session' if w.effect.shared == 1 else 'sessions' }}.</p>{% endif %}
+    <div class="tiles four">{% for x in w.effect.tiles %}{{ stat(x.label, x.value, x.sub, x.tone) }}{% endfor %}</div>
+  </section>
+  {% endif %}
+
+  {% set t = w.trace %}
+  <section class="card" id="trace" aria-labelledby="trace-heading" {% if t %}data-read='{{ t.read|tojson }}' data-times='{{ t.times|tojson }}'{% endif %}>
+    <div class="between"><h2 id="trace-heading">Through the {{ w.noun }}</h2>{% if t %}<p class="read" aria-live="polite" data-readout>Point at or tap the chart to read any moment</p>{% endif %}</div>
+    {% if t %}
+    {% for l in t.lanes %}
+    <div class="lane trace-{{ l.key }}">
+      <div class="lane-label"><h3>{{ l.title }}</h3><span>{{ l.value }}</span></div>
+      <div class="lane-plot" data-lane role="img" aria-label="{{ l.title }} through the {{ w.noun }}{% if l.value %}, {{ l.value }}{% endif %}">
+        {% for z in l.zones or [] %}<span class="zone-band z{{ z.zone }}" data-pos="bottom:{{ '%.2f'|format(z.bottom) }}%;height:{{ '%.2f'|format(z.height) }}%"></span>{% endfor %}
+        {% if not l.zones %}{{ gridlines(l.lines) }}{% endif %}
+        <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">{% if l.area %}<path class="fill-g" d="{{ l.area }}"/>{% endif %}<path class="trace-line" d="{{ l.path }}"/></svg>
+        {% for z in l.zones or [] if z.height > 9 %}<b class="zone-tag" data-pos="bottom:{{ '%.2f'|format(z.bottom) }}%">{{ z.text }}</b>{% endfor %}
+        <span class="tcursor" hidden></span>
+      </div>
+    </div>
+    {% endfor %}
+    {{ xaxis(t.axis) }}
+    {% elif w.fetched and not w.stale %}<p class="hint">Garmin didn’t share readings along this {{ w.noun }}.</p>{% endif %}
+    {% if needs %}
+    <div class="fetch" data-fetch-detail="{{ w.id }}" {% if garmin.connected and not limited %}data-auto{% endif %}>
+      <p class="hint" role="status" data-fetch-status>{% if w.stale %}This workout was edited in Garmin Connect since the readings above were fetched.{% else %}The full recording hasn’t been fetched from Garmin yet: heart rate, speed and elevation along the way, time in zones and the route.{% endif %}</p>
+      {% if garmin.connected %}<button class="btn" type="button" data-fetch-button>{{ icon('sync', 18) }}Get it from Garmin</button>{% else %}<a class="btn" href="/settings#garmin">Link Garmin</a>{% endif %}
+    </div>
+    {% endif %}
+  </section>
+
+  {% if w.splits or w.route %}
+  <div class="{{ 'wide-two' if w.splits and w.route else 'stack' }}">
+    {% if w.splits %}
+    <section class="card">
+      {% macro table(s) %}<div class="table-wrap"><table class="t splits"><thead><tr>{% for c in s.columns %}<th scope="col">{{ c }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for r in s.rows %}<tr{% if r.rest %} class="rest"{% endif %}>{% for c in r.cells %}{% if loop.first %}<th scope="row">{{ c }}</th>{% else %}<td>{{ c }}</td>{% endif %}{% endfor %}</tr>{% endfor %}</tbody></table></div>{% endmacro %}
+      {% for s in w.splits %}{% if s.open or loop.first %}<h2{% if not loop.first %} class="spaced"{% endif %}>{{ s.title }}</h2>{{ table(s) }}
+      {% else %}<details class="more-sessions"><summary>{{ s.title }}</summary>{{ table(s) }}</details>{% endif %}{% endfor %}
+    </section>
+    {% endif %}
+    {% if w.route %}
+    <section class="card"><h2>Route</h2><p class="hint">North is up. Drawn without a map, so where you rode stays in the diary.</p>
+      <svg class="route" viewBox="{{ w.route.box }}" role="img" aria-label="The shape of the route"><path d="{{ w.route.path }}"/><circle class="route-end" cx="{{ '%.2f'|format(w.route.end[0]) }}" cy="{{ '%.2f'|format(w.route.end[1]) }}" r="2.6"/><circle class="route-start" cx="{{ '%.2f'|format(w.route.start[0]) }}" cy="{{ '%.2f'|format(w.route.start[1]) }}" r="2.6"/></svg>
+      <p class="keys"><span><i class="route-key start"></i>Start</span><span><i class="route-key end"></i>Finish</span></p></section>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if w.zones or w.garmin or w.more %}
+  <div class="{{ 'wide-two' if w.zones and (w.garmin or w.more) else 'even-two' }}">
+    {% if w.zones %}
+    <section class="card"><h2>Time in heart rate zones</h2>
+      <div class="zone-bar" aria-hidden="true">{% for z in w.zones.rows if z.seconds %}<i class="z{{ z.zone }}" data-pos="flex-grow:{{ '%.2f'|format(z.width) }}"></i>{% endfor %}</div>
+      <table class="t"><thead><tr><th scope="col">Zone</th><th scope="col">bpm</th><th scope="col">Time</th><th scope="col">Share</th></tr></thead>
+        <tbody>{% for z in w.zones.rows|reverse %}<tr><th scope="row"><i class="sq z{{ z.zone }}"></i>Zone {{ z.zone }}</th><td>{{ z.range }}</td><td>{{ z.time }}</td><td>{{ z.share }}</td></tr>{% endfor %}</tbody></table>
+      <p class="hint notes">{% if w.zones.estimated %}Garmin didn’t share its zones, so these are shares of an estimated {{ w.maximum }} bpm maximum.{% else %}The zones are the ones set in Garmin.{% endif %}</p></section>
+    {% endif %}
+    {% if w.garmin or w.more %}
+    <section class="card">
+      {% if w.garmin %}<h2>Garmin’s view</h2><table class="t facts"><tbody>{% for label, value in w.garmin %}<tr><th scope="row">{{ label }}</th><td>{{ value }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+      {% if w.more %}<h2{% if w.garmin %} class="spaced"{% endif %}>More measurements</h2>{{ facts(w.more) }}{% endif %}
+    </section>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% set f = w.food %}
+  {% if f %}
+  <section class="card">
+    <div class="between"><h2>Food around this {{ w.noun }}</h2><a class="btn" href="/?date={{ day }}">{{ icon('plus', 18) }}{{ 'Open the day' if f.logged else 'Log what you had' }}</a></div>
+    {% if f.rows %}<div class="food-rows">{% for r in f.rows %}<div class="ml"><time>{{ r.time }}</time><h3>{{ r.title }}: {{ r.slot|lower }}{% if r.day %} {{ r.day }}{% endif %}</h3><span class="hint">{{ r.gap }}</span><p class="food">{{ r.food }}</p><p class="hint">Symptoms: {{ r.symptoms if r.status == 'reported' else r.symptoms|lower }}</p></div>{% endfor %}</div>
+    {% else %}<p class="hint">No meals with a time are logged on this day or the evening before.</p>{% endif %}
+    {% if f.untimed %}<p class="hint notes">Logged with no time: {{ f.untimed|join(', ')|lower }}.</p>{% endif %}
+  </section>
+  {% endif %}
+</main>
+{% endif %}
+{% endblock %}

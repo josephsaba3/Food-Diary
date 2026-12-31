@@ -1,4 +1,4 @@
-"""View models for the Today, Week and Report pages.
+"""View models for the Day, Week and Report pages.
 
 Food stays free text and symptoms stay free text: the chips on the pages are only a way of showing and
 typing them. food_items() splits a description into chips; symptom text written by the Log sheet's
@@ -6,13 +6,15 @@ shortcuts ("Bloating, cramps · severity 2/5 (mild) · Bristol type 5 · notes")
 """
 import re
 from collections import Counter
-from datetime import date, datetime, timedelta
+from datetime import timedelta
 
 from sqlalchemy import select
 
 from .diary import water_between
+from .fitness import is_parent, load
 from .models import DayNote, Meal
 from .schemas import CATEGORIES, IMPORT_FROM
+from .training_view import icon_for, noun_for
 
 SPLIT = re.compile(r"\s*(?:\n|;|,|\s\+\s)\s*")
 SHORT_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -122,37 +124,84 @@ def water_label(ml):
     return f"{ml} ml" if ml < 1000 else f"{ml / 1000:g} L"
 
 
-def today_view(session, day, today, now, meals, health_summary, slots, water=None):
-    """Everything the Today page shows for one day."""
-    monday = day - timedelta(days=day.weekday())
-    week = _meals_between(session, monday, monday + timedelta(days=6))
+TYPICAL = {"breakfast": 480, "mid_morning_snack": 630, "lunch": 750, "mid_afternoon_snack": 930, "dinner": 1110, "evening_snack": 1230}
+NUMBERS = ("No", "One", "Two", "Three", "Four", "Five", "Six")
+
+
+def _join(parts):
+    return parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
+
+
+def day_sentence(meals, workouts):
+    """The day in one line, from what's logged and measured: "Three meals, no symptoms, and a 15 minute swim"."""
+    count = len(meals)
+    parts = [f"{NUMBERS[count] if count < len(NUMBERS) else count} meal{'' if count == 1 else 's'} logged" if count else "Nothing logged yet"]
+    statuses = [m["symptom_status"] for m in meals]
+    if "reported" in statuses:
+        parts.append(f"symptoms after {NUMBERS[statuses.count('reported')].lower()}")
+    elif count and "unrecorded" not in statuses:
+        parts.append("no symptoms")
+    elif count:
+        parts.append("symptoms still to record")
+    for w in workouts[:2]:
+        minutes = round(w.get("duration_minutes") or 0)
+        noun = noun_for(w.get("type"))
+        parts.append(f"{'an' if str(minutes)[0] == '8' or minutes in (11, 18) else 'a'} {minutes} minute {noun}" if minutes else f"a {noun}")
+    return _join(parts) + "."
+
+
+def _workout_item(a):
+    start = _minutes(a["start"][11:16]) if len(a.get("start") or "") >= 16 else None
+    facts = [f"{a['avg_hr']} bpm average" if a.get("avg_hr") else None, f"load {load(a):.0f}" if load(a) >= 1 else None]
+    minutes = f", {round(a['duration_minutes'])} minutes" if a.get("duration_minutes") else ""
+    return {"workout": True, "id": a["id"], "at": start, "time": a["start"][11:16] if start is not None else "",
+            "name": (a.get("name") or "Workout") + minutes, "sub": ", ".join(f for f in facts if f), "icon": icon_for(a.get("type"))}
+
+
+def today_view(session, day, today, now, meals, health_summary, slots, water=None, activities=()):
+    """Everything the Day page shows for one day."""
+    ends = today - timedelta(days=(today - day).days // 7 * 7)  # seven days ending today, or an earlier such block
+    recent = week_view(session, ends, today)
     strip = []
-    for i in range(7):
-        d = monday + timedelta(days=i)
-        mine = [m for m in week if m.day == d]
-        strip.append({"date": d, "iso": d.isoformat(), "dow": SHORT_DAYS[i][0], "num": d.day,
-                      "label": long_date(d) + (f", {len(mine)} logged" if mine else ""),
-                      "selected": d == day, "future": d > today,
-                      "dot": "symptom" if any(m.symptom_status == "reported" for m in mine) else "logged" if mine else None})
-    resting = ((health_summary or {}).get("heart_rate") or {}).get("resting")
-    items, last_logged = [], -1
+    for row in recent["rows"]:
+        states = [c["state"] for c in row["cells"]]
+        logged, bad = len(states) - states.count("empty"), states.count("symptom")
+        strip.append({"iso": row["iso"], "name": row["name"], "num": row["date"].day, "states": states, "selected": row["date"] == day,
+                      "label": long_date(row["date"]) + (f", {logged} logged" if logged else ", nothing logged")
+                      + (f", {bad} with symptoms" if bad else "")})
+    summary = health_summary or {}
+    resting = (summary.get("heart_rate") or {}).get("resting")
+    workouts = [a for a in sorted(activities, key=lambda a: a.get("start") or "") if not is_parent(a)]
+    pending = [_workout_item(a) for a in workouts]
+    items, last_done, at = [], -1, 0
     for key, label in CATEGORIES.items():
         meal = meals.get(key)
+        at = max(at, _minutes(meal["time"]) if meal and meal.get("time") else TYPICAL[key])
+        while pending and pending[0]["at"] is not None and pending[0]["at"] < at:
+            last_done = len(items)
+            items.append(pending.pop(0))
         item = {"key": key, "label": label, "meal": meal, "water": (water or {}).get(key, 0)}
         if meal:
             item.update(chips=food_items(meal["food"]), watch=watch_note(meal, slots, resting))
-            last_logged = len(items)
+            last_done = len(items)
         items.append(item)
-    now_at = None
-    if day == today:
-        now_at = last_logged + 1  # the "Now" line goes after the last meal logged so far
-    logged = [m for m in meals.values()]
-    steps = ((health_summary or {}).get("steps") or {}).get("total")
+    if pending:
+        items += pending
+        last_done = len(items) - 1
+    logged = list(meals.values())
+    steps, goal = ((summary.get("steps") or {}).get(k) for k in ("total", "goal"))
+    recorded = sum(1 for m in logged if m["symptom_status"] != "unrecorded")
+    watch = [{"label": label, "value": value, "tone": tone} for label, value, tone in (
+        ("Resting", resting, "b"), ("Battery", (summary.get("body_battery") or {}).get("highest"), "g"),
+        ("Stress", (summary.get("stress") or {}).get("average"), "a")) if value is not None]
     return {
-        "strip": strip, "week_start": monday, "timeline": items, "now_at": now_at, "now": now,
-        "count": len(logged), "symptoms": symptoms_summary(logged),
-        "steps": f"{steps:,}" if steps is not None else None,
-        "water_total": sum((water or {}).values()),
+        "strip": strip, "earlier": ends - timedelta(days=7), "later": min(ends + timedelta(days=7), today) if ends < today else None,
+        "timeline": items, "now_at": last_done + 1 if day == today else None, "now": now,  # the "Now" line follows the last thing done
+        "count": len(logged), "slots": len(CATEGORIES), "symptoms": symptoms_summary(logged), "recorded": recorded,
+        "sentence": day_sentence(logged, workouts),
+        "steps": f"{steps:,}" if steps is not None else None, "steps_goal": f"{goal:,}" if goal else None,
+        "steps_share": min(100, round(steps / goal * 100)) if steps is not None and goal else None,
+        "water_total": sum((water or {}).values()), "watch": watch, "recent": recent,
     }
 
 

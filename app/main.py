@@ -19,7 +19,7 @@ from sqlalchemy import delete, text
 from sqlalchemy.exc import IntegrityError
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import diary, fitness, garmin, health_view, pages
+from . import diary, fitness, garmin, health_view, pages, preferences, training_view
 from . import polar as polar_api
 from .config import Settings
 from .database import make_engine, session_factory
@@ -31,7 +31,7 @@ from .models import AuthRecord
 from .oauth import MCPAuthorization, OAuth
 from .push import Push
 from .schemas import (CATEGORIES, Category, GarminAccountCode, GarminAccountLogin, GarminHistory, GarminKey, GarminSync,
-                      MealInput, NoteInput, PushEndpoint, PushSubscribe, WaterInput)
+                      MealInput, NoteInput, PastBuild, PushEndpoint, PushSubscribe, Races, WaterInput)
 from .security import Security, local_next
 
 ROOT = Path(__file__).parent
@@ -46,7 +46,7 @@ def create_app(settings=None, garmin_http=None, push_http=None, polar_http=None)
     templates = Jinja2Templates(directory=ROOT / "templates")
     # Version asset URLs by content so phones never pair a fresh page with stale CSS or JS.
     templates.env.globals["asset"] = {name: f"/static/{name}?v={hashlib.sha256((ROOT / 'static' / name).read_bytes()).hexdigest()[:12]}"
-                                      for name in ("app.css", "app.js")}
+                                      for name in ("app.css", "app.js", "theme.js", "report-print.css")}
     oauth = OAuth(settings, sessions, security, templates)
     link = GarminLink(settings, sessions, garmin_http)
     polar = PolarLink(settings, sessions, polar_http)
@@ -55,7 +55,6 @@ def create_app(settings=None, garmin_http=None, push_http=None, polar_http=None)
     templates.env.filters["localtime"] = lambda iso: datetime.fromisoformat(iso).astimezone(ZoneInfo(settings.timezone)).strftime("%d %b, %-I:%M %p").lstrip("0") if iso else ""
     templates.env.filters["label"] = lambda value: str(value or "").replace("_", " ").capitalize()
     templates.env.filters["clock"] = lambda iso: datetime.fromisoformat(iso).astimezone(ZoneInfo(settings.timezone)).strftime("%H:%M") if iso else ""
-    templates.env.globals["timedelta_7"] = timedelta(days=7)
     templates.env.globals["days_ago"] = {n: timedelta(days=n - 1) for n in (7, 14, 28)}
     templates.env.globals["water_label"] = pages.water_label
     mcp = build_mcp(settings, sessions, link, polar)
@@ -170,6 +169,12 @@ def create_app(settings=None, garmin_http=None, push_http=None, polar_http=None)
     def context(request, **values):
         return {"csrf": security.csrf(request), "today": today(), "timezone": settings.timezone, **values}
 
+    def watches():
+        """Both watches' sync status, for the sync button at the top of the page."""
+        status = link.status()
+        return {"garmin": status, "garmin_connected": status["connected"], "polar": polar.status(),
+                "limited": "limiting" in (status["last_error"] or "")}
+
     @app.get("/healthz")
     def health():
         try:
@@ -217,13 +222,13 @@ def create_app(settings=None, garmin_http=None, push_http=None, polar_http=None)
             health = garmin.health_day(db, day)
             slots = garmin.health_timeline(db, day)["slots"]
             view = pages.today_view(db, day, today(), now_local().strftime("%H:%M"), data["meals"], health["summary"], slots,
-                                    data["water"])
+                                    data["water"], garmin.activities_between(db, day, day))
             sheet = {"day": day.isoformat(), "today": today().isoformat(), "now": now_local().strftime("%H:%M"),
                      "slots": CATEGORIES, "meals": data["meals"], "note": data["note"],
                      "suggestions": pages.suggestions(db, day, today()), "copies": pages.copy_choices(db, day)}
         return templates.TemplateResponse(request, "today.html", context(request, data=data, day=day, view=view, sheet=sheet,
             section="today", title=pages.day_label(day, today()) if day >= today() - timedelta(days=1) else f"{day:%A}",
-            date_label=pages.long_date(day), garmin_connected=link.connected()))
+            date_label=pages.long_date(day), **watches()))
 
     @app.get("/week")
     def week_page(request: Request, end: date | None = None):
@@ -255,10 +260,7 @@ def create_app(settings=None, garmin_http=None, push_http=None, polar_http=None)
             return redirect
         first, last, key = health_view.resolve_period(today(), period, start, end)
         with sessions() as db:
-            scores = garmin.fitness_days(db, last)
-            view = health_view.build(garmin.health_range(db, first, last), first, last, today(), scores)
-            fit = health_view.fitness_view(scores, first, last, today(),
-                                           garmin.unsynced_days(db, fitness.START, min(last, today() - timedelta(days=1))))
+            view = health_view.build(garmin.health_range(db, first, last), first, last, today(), garmin.fitness_days(db, last))
             if day and first <= day <= last:
                 view["selected"] = (day - first).days
             # One day shows every 15 minutes; longer periods show day by day.
@@ -266,10 +268,35 @@ def create_app(settings=None, garmin_http=None, push_http=None, polar_http=None)
             water = health_view.water(diary.water_between(db, first, last), first, last, CATEGORIES)
             sleep = (health_view.sleep_view(view["days"][0]["summary"], polar_api.night_for(db, first))
                      if view["n"] == 1 else None)
-        status = link.status()
         return templates.TemplateResponse(request, "health.html", context(request, view=view, period=key, section="health",
-            water=water, garmin=status, garmin_connected=status["connected"], tl=tl, limited="limiting" in (status["last_error"] or ""),
-            polar=polar.status(), sleep=sleep, fit=fit, dates=health_view.date_nav(first, last, today())))
+            water=water, tl=tl, sleep=sleep, dates=health_view.date_nav(first, last, today()), **watches()))
+
+    @app.get("/training")
+    def training_page(request: Request, end: date | None = None, span: int = 42):
+        if redirect := require_page(request):
+            return redirect
+        last = max(min(end or today(), today()), fitness.START)
+        with sessions() as db:
+            view = training_view.training(garmin.fitness_days(db, last), garmin.activities_between(db, fitness.START, last), last, today(),
+                                          span if span in training_view.SPANS else 42, preferences.races(db), preferences.past_build(db),
+                                          garmin.unsynced_days(db, fitness.START, min(last, today() - timedelta(days=1))))
+        return templates.TemplateResponse(request, "training.html", context(request, view=view, section="health", end=last,
+            spans=training_view.SPANS, **watches()))
+
+    @app.get("/training/{activity_id}")
+    def workout_page(request: Request, activity_id: int):
+        if redirect := require_page(request):
+            return redirect
+        with sessions() as db:
+            workout = garmin.activity(db, activity_id)
+            if workout is None:  # deleted in Garmin Connect since the link was made
+                return templates.TemplateResponse(request, "workout.html", context(request, w=None, section="health", **watches()), status_code=404)
+            day = date.fromisoformat(workout["date"])
+            around = garmin.activities_between(db, min(day, fitness.START), today())
+            view = training_view.workout_page(workout, garmin.activity_detail(db, workout), garmin.fitness_days(db, day), around, day, today(),
+                                              garmin.health_timeline(db, day)["slots"], diary.get_day(db, day)["meals"],
+                                              diary.get_day(db, day - timedelta(days=1))["meals"], CATEGORIES)
+        return templates.TemplateResponse(request, "workout.html", context(request, w=view, day=day, section="health", **watches()))
 
     def timeline_view(db, day, summary):
         stored = garmin.health_timeline(db, day)
@@ -284,9 +311,11 @@ def create_app(settings=None, garmin_http=None, push_http=None, polar_http=None)
     def settings_page(request: Request):
         if redirect := require_page(request):
             return redirect
+        with sessions() as db:
+            races, past = preferences.races(db), preferences.past_build(db)
         return templates.TemplateResponse(request, "settings.html", context(request, mcp_url=oauth.resource,
-            export_start=today() - timedelta(days=30), garmin=link.status(), alerts=push.status(), section="settings",
-            polar=polar.status(), polar_flash=request.session.pop("polar_flash", None)))
+            export_start=today() - timedelta(days=30), alerts=push.status(), section="settings", races=races, past=past,
+            polar_flash=request.session.pop("polar_flash", None), **watches()))
 
     @app.get("/api/days/{day}", dependencies=[Depends(security.require_user)])
     def read_day(day: date):
@@ -336,6 +365,28 @@ def create_app(settings=None, garmin_http=None, push_http=None, polar_http=None)
         end = body.end or today()
         start = body.start or end - timedelta(days=body.days - 1)
         return link.sync(start, end, max_days=92)
+
+    @app.post("/api/activities/{activity_id}/detail", dependencies=[Depends(security.check_write)])
+    def activity_detail(activity_id: int):
+        return link.workout_detail(activity_id)
+
+    @app.put("/api/training/races", dependencies=[Depends(security.check_write)])
+    def put_races(body: Races):
+        with sessions() as db:
+            preferences.save(db, "races", body.model_dump(mode="json")["races"])
+        return {"saved": len(body.races)}
+
+    @app.put("/api/training/past-build", dependencies=[Depends(security.check_write)])
+    def put_past_build(body: PastBuild):
+        with sessions() as db:
+            preferences.save(db, "past_build", body.model_dump(mode="json"))
+        return {"saved": len(body.points)}
+
+    @app.delete("/api/training/past-build", dependencies=[Depends(security.check_write)])
+    def remove_past_build():
+        with sessions() as db:
+            preferences.remove(db, "past_build")
+        return Response(status_code=204)
 
     @app.post("/api/garmin/history", dependencies=[Depends(security.check_write)])
     def garmin_history(body: GarminHistory):

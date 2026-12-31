@@ -22,7 +22,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import delete, func, or_, select
 
 from . import fitness, polar
-from .models import AuthRecord, GarminAccount, HealthActivity, HealthDay, HealthTimeline, utcnow
+from .models import ActivityDetail, AuthRecord, GarminAccount, HealthActivity, HealthDay, HealthTimeline, utcnow
 
 BASE_URL = os.getenv("GARMIN_PERSONAL_API_BASE_URL", "https://personal.connectapi.garmin.com").rstrip("/")
 TOKEN_PATH = "/personalapitoken-service/personal-api/personal-api-key/token"
@@ -41,6 +41,9 @@ SLOT_MINUTES = 15     # Heart rate, Body Battery, stress and steps are kept thro
 TIMELINE_VERSION = 2  # Bump when timelines gain data, so downloads fetch older days again.
 ACCOUNT_TIMELINE_VERSION = 3  # ...and this one marks days fetched with the Garmin account (steps and stress)
 MFA_SECONDS = 600     # how long a Garmin sign-in waits for its MFA code
+TRACE_POINTS = 480    # readings kept along a workout (Garmin gives up to 2,000)
+ROUTE_POINTS = 600    # ...and points kept along its route
+DETAIL_WAIT = 20      # seconds a request for one workout's detail waits for a running sync
 
 log = logging.getLogger("food_diary.garmin")
 
@@ -354,6 +357,80 @@ def summarize_laps(splits, kind=""):
     return out
 
 
+def _thin(items, limit):
+    """At most `limit` items, evenly spaced, always with the last one."""
+    if len(items) <= limit:
+        return items
+    return [items[round(i * (len(items) - 1) / (limit - 1))] for i in range(limit)]
+
+
+def _mean(values, places=0):
+    values = [v for v in values if v is not None]
+    return rounded(sum(values) / len(values), places) if values else None
+
+
+def summarize_detail(details, zones, kind=""):
+    """A workout's readings along the way, time in heart rate zones and route, compact. None when Garmin gave none of them.
+
+    trace: {"t" seconds, "d" metres, "hr" bpm, "speed" km/h, "elevation" metres, "cadence", "power" watts}, one list
+    each, with None where the watch had no reading. Readings are averaged into at most TRACE_POINTS steps. zones are
+    Garmin's own; without them they're counted from the readings against the estimated maximum heart rate."""
+    details = details if isinstance(details, dict) else {}
+    index = {d["key"]: d["metricsIndex"] for d in details.get("metricDescriptors") or []
+             if isinstance(d, dict) and isinstance(d.get("key"), str) and isinstance(d.get("metricsIndex"), int) and d["metricsIndex"] >= 0}
+    rows = [r["metrics"] for r in details.get("activityDetailMetrics") or [] if isinstance(r, dict) and isinstance(r.get("metrics"), list)]
+
+    def column(low, high, *keys):
+        at = [index[k] for k in keys if k in index]
+        return [next((v for v in (_number(row[i], low, high) if i < len(row) else None for i in at) if v is not None), None) for row in rows]
+
+    stamps = column(0, 1e14, "directTimestamp")
+    elapsed = column(0, 1e6, "sumElapsedDuration", "sumDuration")
+    begin = next((s for s in stamps if s is not None), None)
+    seconds = [(s - begin) / 1000 if s is not None else e for s, e in zip(stamps, elapsed)]
+    keep = [i for i, t in enumerate(seconds) if t is not None and t >= 0]
+    distance = column(0, 1e6, "sumDistance")
+    heart = column(20, 250, "directHeartRate")
+    moving = column(0, 60, "directSpeed")
+    cadence_keys = ("directSwimCadence",) if is_swim(kind) else ("directBikeCadence", "directDoubleCadence")
+    others = {"elevation": column(-500, 9000, "directElevation"), "cadence": column(0, 300, *cadence_keys), "power": column(0, 3000, "directPower")}
+    trace = {}
+    if len(keep) >= 2:
+        size = max(1, -(-len(keep) // TRACE_POINTS))
+        groups = [keep[i:i + size] for i in range(0, len(keep), size)]
+        last = lambda values, group: next((values[i] for i in reversed(group) if values[i] is not None), None)
+        trace = {"t": [round(seconds[g[-1]]) for g in groups], "d": [rounded(last(distance, g), 0) for g in groups],
+                 "hr": [_mean([heart[i] for i in g]) for g in groups],
+                 "speed": [_mean([moving[i] * 3.6 if moving[i] is not None else None for i in g], 1) for g in groups],
+                 **{k: [_mean([v[i] for i in g], 1 if k == "elevation" else 0) for g in groups] for k, v in others.items()}}
+        trace = {k: v for k, v in trace.items() if k == "t" or sum(x is not None for x in v) >= 2 and any(v_ for v_ in v if v_)}
+
+    points = [(p.get("lat"), p.get("lon")) for p in dig(details, "geoPolylineDTO", "polyline") or [] if isinstance(p, dict)]
+    if len(points) < 2:
+        points = list(zip(column(-90, 90, "directLatitude"), column(-180, 180, "directLongitude")))
+    points = [(lat, lon) for lat, lon in points
+              if _number(lat, -90, 90) is not None and _number(lon, -180, 180) is not None and (lat, lon) != (0, 0)]
+    route = [[round(lat, 5), round(lon, 5)] for lat, lon in _thin(points, ROUTE_POINTS)] if len(points) >= 2 else []
+
+    timed = [{"zone": z.get("zoneNumber"), "seconds": round(_number(z.get("secsInZone"), 0, 1e6) or 0), "low": rounded(z.get("zoneLowBoundary"), 0)}
+             for z in zones or [] if isinstance(z, dict) and isinstance(z.get("zoneNumber"), int) and z.get("zoneLowBoundary")] if isinstance(zones, list) else []
+    timed.sort(key=lambda z: z["zone"])
+    estimated = False
+    if not any(z["seconds"] for z in timed) and any(heart):
+        edges, spent = [round(fitness.MAX_HR * share) for share in (.5, .6, .7, .8, .9)], [0.0] * 5
+        for a, b in zip(keep, keep[1:]):
+            if heart[a] is not None and heart[a] >= edges[0]:
+                spent[sum(heart[a] >= e for e in edges) - 1] += min(30, max(0, seconds[b] - seconds[a]))  # skip long pauses
+        timed, estimated = [{"zone": n + 1, "seconds": round(s), "low": e} for n, (s, e) in enumerate(zip(spent, edges))], True
+    if not any(z["seconds"] for z in timed):
+        timed = []
+    if not any(k in trace for k in ("hr", "speed", "elevation", "cadence", "power")):
+        trace = {}
+    if not trace and not route and not timed:
+        return None
+    return {"trace": trace, "route": route, "zones": timed, "zones_estimated": estimated and bool(timed)}
+
+
 # ---- through the day: heart rate and Body Battery in 15-minute slots -------------
 
 def utc_moment(value):
@@ -532,6 +609,24 @@ def activities_between(session, start, end):
     return [json.loads(row.summary) for row in rows]
 
 
+def fingerprint(activity):
+    """What identifies a version of a workout: the figures that change when it's edited in Garmin Connect."""
+    return "|".join(str(activity.get(k)) for k in ("start", "type", "duration_minutes", "distance_km", "calories", "elevation_gain_m"))[:80]
+
+
+def activity(session, activity_id):
+    row = session.get(HealthActivity, activity_id)
+    return json.loads(row.summary) if row else None
+
+
+def activity_detail(session, activity):
+    """A workout's stored detail (see summarize_detail), with whether the workout has been edited since. None: not fetched."""
+    row = session.get(ActivityDetail, activity["id"])
+    if row is None:
+        return None
+    return {**json.loads(row.data), "fetched_at": row.fetched_at.isoformat(), "current": row.fingerprint == fingerprint(activity)}
+
+
 def fitness_days(session, end):
     """The fitness score for every day from its start to `end`, from the workouts cached now."""
     return fitness.series(activities_between(session, fitness.START, end), end)
@@ -651,6 +746,7 @@ class GarminLink:
         # Where each workout's laps come from: the Personal API (None: not asked yet, False: it refused) and the
         # signed-in account (False once it failed); laps_paused stops asking for the rest of one sync.
         self.laps_api, self.laps_account, self.laps_paused = None, None, False
+        self.detail_refused = set()  # kinds of workout detail the Personal API has said it doesn't share
         self.probes = {}  # what Garmin answered when each kind of 15-minute data was first tried, for the status
         # Request pacing. Background downloads space requests out and wait out Garmin's rate limit
         # ("patient"); a sync someone is waiting on uses a short gap and reports the limit at once.
@@ -836,7 +932,8 @@ class GarminLink:
         for kind in ("steps", "stress"):
             report[kind] = self.probes.get(kind) or {"result": "not tried since the server started" if linked else
                                                      "needs your Garmin account: Garmin’s Personal API answers HTTP 404"}
-        report["laps"] = self.probes.get("laps", {"result": "not tried since the server started"})
+        for kind in ("laps", "trace", "zones"):
+            report[kind] = self.probes.get(kind, {"result": "not tried since the server started"})
         return report
 
     # Garmin account sign-in (steps and stress every 15 minutes) ----------------------
@@ -1066,6 +1163,75 @@ class GarminLink:
         self.laps_account = laps is not None or self.laps_account is True
         return laps
 
+    def _detail_part(self, kind, activity_id, ending, method, valid, params=None):
+        """One part of a workout's detail from the Personal API, or else the signed-in Garmin account; None when neither
+        shares it. Rate limits, lost connections and a rejected key are raised."""
+        attempts = []
+        request = f"/activity-service/activity/{{id}}/{ending}"
+
+        def tried(source, asked, data=None, answer=None):
+            attempts.append({"request": asked, "answer": answer or describe_answer(data)})
+            if answer is None and valid(data):
+                self._probed(kind, source, attempts)
+                return True
+            self._probed(kind, "not shared", attempts)
+            return False
+
+        if kind not in self.detail_refused:
+            try:
+                data = self._get(request.replace("{id}", str(activity_id)), params)
+            except ApiError as error:
+                if error.status in (0, 429) or error.fatal:
+                    raise
+                if error.status in (401, 403, 405, 501):  # a 404 may only be this one workout
+                    self.detail_refused.add(kind)
+                tried(None, request, answer=describe_error(error))
+            else:
+                if tried("available", request, data):
+                    return data
+        client = self._account()
+        if client is None or not hasattr(client, method):
+            return None
+        arguments = [int(v) for v in (params or {}).values()]
+        try:
+            data = self._paced(lambda: self._account_call(lambda: getattr(client, method)(activity_id, *arguments)))
+        except _SignedOut:
+            self.account_client = None
+            self._account_problem("Garmin signed the diary out of your account. Sign in again in Settings.")
+            return None
+        failed = data.message if isinstance(data, _Failed) else None
+        return data if tried("available from your Garmin account", f"Garmin account: {method}(id)", data, failed) else None
+
+    def workout_detail(self, activity_id):
+        """Fetch one workout's readings, zones and route from Garmin and keep them. Asked for when its page is opened."""
+        with self.sessions() as db:
+            workout = activity(db, activity_id)
+        if workout is None:
+            raise GarminError("That workout isn’t in the diary.")
+        if not self.lock.acquire(timeout=DETAIL_WAIT):
+            raise GarminError("A Garmin sync is running. Try again in a minute.")
+        try:
+            trace = self._detail_part("trace", activity_id, "details", "get_activity_details",
+                                      lambda d: isinstance(d, dict) and bool(d.get("activityDetailMetrics") or dig(d, "geoPolylineDTO", "polyline")),
+                                      {"maxChartSize": 2000, "maxPolylineSize": 4000})
+            zones = self._detail_part("zones", activity_id, "hrTimeInZones", "get_activity_hr_in_timezones",
+                                      lambda d: isinstance(d, list) and bool(d)) if workout.get("avg_hr") else None
+            self._keep_account()
+        except ApiError as error:
+            raise describe(error) from error
+        finally:
+            self.lock.release()
+        found = summarize_detail(trace, zones, workout.get("type"))
+        if found is None:
+            status = self.account_status()
+            raise GarminError("Garmin has no more detail for this workout." if status["linked"] and not status["error"] else
+                              "Garmin only shares the full recording through your Garmin account. Sign in to it in Settings, "
+                              "then come back to this page.")
+        with self.sessions.begin() as db:
+            db.merge(ActivityDetail(activity_id=activity_id, data=json.dumps(found, separators=(",", ":")),
+                                    fingerprint=fingerprint(workout), fetched_at=utcnow()))
+        return {"trace": bool(found["trace"]), "route": bool(found["route"]), "zones": bool(found["zones"])}
+
     def _activity(self, activity_id):
         """One activity's own page of data, from the Personal API or else the signed-in Garmin account, or None."""
         try:
@@ -1239,6 +1405,7 @@ class GarminLink:
                 if kept:
                     stale = stale.where(HealthActivity.activity_id.not_in(kept))
                 db.execute(stale)
+                db.execute(delete(ActivityDetail).where(ActivityDetail.activity_id.not_in(select(HealthActivity.activity_id))))
             activities_synced = sum(s["date"] >= start.isoformat() for s in summaries)
         except (ApiError, GarminError) as error:
             if isinstance(error, ApiError):

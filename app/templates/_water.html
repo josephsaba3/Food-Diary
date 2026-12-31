@@ -1,9 +1,9 @@
 {# Water on the Health page: what was logged in the diary, not measured by the watch. #}
 {% set w = water %}
-<section class="health-section water-summary" aria-labelledby="water-heading">
+<section class="card water-summary" aria-labelledby="water-heading">
   <div class="section-title"><h2 id="water-heading">Water</h2><a class="link-btn" href="{{ w.today_link }}">Add water</a></div>
   {% if w.n == 1 %}
-    {% if not w.total %}<p class="section-sub">No water logged for this day. Add glasses on the Today page.</p>
+    {% if not w.total %}<p class="hint">No water logged for this day. Add glasses on the Day page.</p>
     {% else %}
     <div class="hchart water-chart">
       <div class="chead"><h3>By meal</h3><p class="cval">{{ w.total }} <small>total</small></p></div>
@@ -13,10 +13,10 @@
     </div>
     {% endif %}
   {% elif not w.logged %}
-    <p class="section-sub">No water logged in these {{ w.n }} days. Add glasses on the Today page.</p>
+    <p class="hint">No water logged in these {{ w.n }} days. Add glasses on the Day page.</p>
   {% else %}
     <div class="tiles three water-tiles">
-      {% for x in w.tiles %}<div class="tile outline"><span class="tile-label">{{ x.label }}</span><span class="tile-value">{{ x.value }}</span><span class="tile-sub">{{ x.sub }}</span></div>{% endfor %}
+      {% for x in w.tiles %}<div class="tile s"><span class="tile-label">{{ x.label }}</span><span class="tile-value">{{ x.value }}</span><span class="tile-sub">{{ x.sub }}</span></div>{% endfor %}
     </div>
     <div class="hchart water-chart{{ ' dense' if w.dense else '' }}">
       <div class="chead"><h3>Each day</h3><p class="cval" id="water-read" data-default="{{ w.latest }}" aria-live="polite">{{ w.latest }}</p></div>

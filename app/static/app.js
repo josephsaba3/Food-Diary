@@ -438,17 +438,6 @@ $("#polar-disconnect")?.addEventListener("click", event => {
   if (!confirm("Unlink Polar? Sleep already synced stays in your diary.")) return;
   polarPost("/api/polar/disconnect", event.currentTarget, () => location.reload());
 });
-$("#garmin-sync")?.addEventListener("click", async event => {
-  const button = event.currentTarget, day = button.dataset.day;
-  button.disabled = true; button.lastChild.textContent = "Syncing…";
-  try {
-    await api("/api/garmin/sync", {method:"POST", body:JSON.stringify({start:day, end:day})});
-    const unsaved = $("#meal-dialog")?.open || ($("#notes-status")?.textContent === "Unsaved changes");
-    if (unsaved) toast("Garmin synced. Save your changes, then reload to see it.");
-    else location.reload();
-  } catch (error) { toast(error.message); }
-  finally { button.disabled = false; button.lastChild.textContent = "Sync"; }
-});
 
 // The page's CSP forbids inline style attributes, so chart geometry arrives as data-pos="prop:value;…"
 // and is applied through the CSSOM, which the policy allows.
@@ -550,60 +539,88 @@ if (waterRead) {
   waterRead.dataset.latest = waterRead.dataset.default;
   waterRead.closest(".water-chart").querySelector(".plot").addEventListener("mouseleave", reset);
 }
-// A workout's laps, splits and extra measurements, in a sheet opened from its card's button.
-const workoutSheet = $("#workout-sheet");
-function chevron() {
-  const icon = $(".workout-more svg, .chev svg");
-  return icon ? icon.cloneNode(true) : document.createTextNode(" ›");
-}
-if (workoutSheet) {
-  const make = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
-  function splitTable(s) {
-    const box = make("details", "workout-splits"), table = make("table", "splits-table"), thead = make("thead"), head = make("tr"), body = make("tbody");
-    box.open = !!s.open;
-    for (const c of s.columns) { const th = make("th", null, c); th.scope = "col"; head.append(th); }
-    for (const r of s.rows) {
-      const tr = make("tr", r.rest ? "rest" : null);
-      r.cells.forEach((c, i) => { const cell = make(i ? "td" : "th", null, c); if (!i) cell.scope = "row"; tr.append(cell); });
-      body.append(tr);
-    }
-    thead.append(head);
-    table.append(thead, body);
-    const scroll = make("div", "splits-scroll");
-    scroll.append(table);
-    box.append(make("summary", null, s.title), scroll);
-    return box;
+// Charts that share one time axis: point at or drag across any lane to read every line at that moment.
+document.querySelectorAll("[data-read]:not(.wcol)").forEach(section => {
+  const texts = JSON.parse(section.dataset.read), times = section.dataset.times ? JSON.parse(section.dataset.times) : null;
+  const readout = section.querySelector("[data-readout]"), cursors = section.querySelectorAll(".tcursor"), resting = readout?.textContent;
+  if (!texts.length || !readout) return;
+  const last = times ? times[times.length - 1] : texts.length - 1;
+  let index = null;
+  function show(i) {
+    index = i;
+    readout.textContent = texts[i];
+    cursors.forEach(c => { c.hidden = false; c.style.left = `${last ? (times ? times[i] : i) / last * 100 : 0}%`; });
   }
-  function openWorkout(w) {
-    $("#workout-title").textContent = w.name;
-    $("#workout-sub").textContent = [w.kind, w.when].filter(Boolean).join(" · ");
-    const body = $("#workout-body"), parts = [];
-    if ((w.details || []).length) {
-      const list = make("dl", "workout-facts");
-      for (const f of w.details) {
-        const row = make("div"), value = make("dd");
-        value.append(make("b", null, f.value));
-        if (f.sub) value.append(make("span", null, f.sub));
-        row.append(make("dt", null, f.label), value);
-        list.append(row);
-      }
-      parts.push(list);
-    }
-    for (const s of w.splits || []) parts.push(splitTable(s));
-    body.replaceChildren(...parts);
-    body.scrollTop = 0;
-    workoutSheet.showModal();
-    document.body.classList.add("sheet-open");
+  function nearest(at) {
+    if (!times) return Math.round(at);
+    let low = 0, high = times.length - 1;
+    while (high - low > 1) { const mid = (low + high) >> 1; if (times[mid] <= at) low = mid; else high = mid; }
+    return at - times[low] <= times[high] - at ? low : high;
   }
-  document.addEventListener("click", event => {
-    const button = event.target.closest("[data-workout]");
-    if (button) openWorkout(JSON.parse(button.dataset.workout));
+  function read(event) {
+    const box = event.currentTarget.getBoundingClientRect();
+    show(nearest(Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)) * last));
+  }
+  function reset() { index = null; readout.textContent = resting; cursors.forEach(c => { c.hidden = true; }); }
+  section.querySelectorAll("[data-lane]").forEach((plot, n) => {
+    plot.addEventListener("pointermove", read); plot.addEventListener("pointerdown", read);
+    plot.addEventListener("pointerleave", event => { if (event.pointerType === "mouse") reset(); });  // a tapped reading stays
+    if (n) return;
+    plot.tabIndex = 0;  // one lane takes the arrow keys for all of them
+    plot.addEventListener("keydown", event => {
+      const step = {ArrowLeft: -1, ArrowRight: 1, PageUp: -10, PageDown: 10}[event.key];
+      if (!step) return;
+      event.preventDefault();
+      show(Math.min(texts.length - 1, Math.max(0, (index ?? texts.length - 1) + step)));
+    });
+    plot.addEventListener("blur", reset);
   });
-  workoutSheet.addEventListener("click", event => { if (event.target === workoutSheet) workoutSheet.close(); });
-  $("[data-close-workout]").addEventListener("click", () => workoutSheet.close());
-  // The day sheet may still be open underneath.
-  workoutSheet.addEventListener("close", () => { if (!$("dialog.sheet[open]")) document.body.classList.remove("sheet-open"); });
+});
+// A workout's full recording comes from Garmin the first time its page opens, then stays in the diary.
+const fetchBox = $("[data-fetch-detail]");
+if (fetchBox) {
+  const id = fetchBox.dataset.fetchDetail, status = fetchBox.querySelector("[data-fetch-status]"), button = fetchBox.querySelector("[data-fetch-button]");
+  const load = async () => {
+    if (button) button.disabled = true;
+    status.textContent = "Getting the full recording from Garmin…";
+    try { await api(`/api/activities/${id}/detail`, {method: "POST"}); location.reload(); }
+    catch (error) { status.textContent = error.message; if (button) button.disabled = false; }
+  };
+  button?.addEventListener("click", load);
+  let tried = true;  // once per visit, so a refusal can't turn into a loop
+  try { tried = sessionStorage.getItem(`detail-${id}`) === "1"; sessionStorage.setItem(`detail-${id}`, "1"); } catch {}
+  if ("auto" in fetchBox.dataset && !tried) load();
 }
+// Settings: races to count down to, and an earlier build to compare with.
+$("#races-form")?.addEventListener("submit", async event => {
+  event.preventDefault();
+  const form = event.currentTarget, status = $("#races-status"), button = event.submitter;
+  const rows = [...form.querySelectorAll(".race-row")].map(row => ({
+    name: row.querySelector("[name=name]").value.trim(), date: row.querySelector("[name=date]").value, goal: row.querySelector("[name=goal]").checked}));
+  if (rows.some(r => !r.name !== !r.date)) { status.textContent = "Give each race a name and a date."; return; }
+  button.disabled = true;
+  try { await api("/api/training/races", {method: "PUT", body: JSON.stringify({races: rows.filter(r => r.name)})}); status.textContent = "Races saved."; }
+  catch (error) { status.textContent = error.message; }
+  finally { button.disabled = false; }
+});
+$("#past-build-form")?.addEventListener("submit", async event => {
+  event.preventDefault();
+  const file = $("#past-build-file").files[0], status = $("#past-build-status"), button = event.submitter;
+  if (!file) return;
+  button.disabled = true;
+  try {
+    let body;
+    try { body = JSON.parse(await file.text()); } catch { throw new Error("That isn’t a past build file."); }
+    await api("/api/training/past-build", {method: "PUT", body: JSON.stringify(body)});
+    reloadWith("Past build imported");
+  } catch (error) { status.textContent = error.message; button.disabled = false; }
+});
+$("#past-build-remove")?.addEventListener("click", async event => {
+  if (!confirm("Remove the past build? You can import it again.")) return;
+  event.target.disabled = true;
+  try { await api("/api/training/past-build", {method: "DELETE"}); reloadWith("Past build removed"); }
+  catch (error) { $("#past-build-status").textContent = error.message; event.target.disabled = false; }
+});
 const health = $(".health-layout-root");
 if (health && $("#health-data")) {
   const days = JSON.parse($("#health-data").textContent);
@@ -613,10 +630,10 @@ if (health && $("#health-data")) {
   const label = value => value ? String(value).replace(/_/g, " ").toLowerCase().replace(/^./, c => c.toUpperCase()) : "";
   const shortDate = iso => { const d = new Date(iso + "T00:00:00"); return d.toLocaleDateString("en-AU", {day:"numeric", month:"short"}); };
   function el(tag, className, text) { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; }
-  function setValue(node, value, unit, none = "No readings") {
+  function setValue(node, value, unit) {
     if (!node) return;  // a single day shows 15-minute charts instead
     node.replaceChildren();
-    if (value == null) { node.append(el("span", "muted no-reading", none)); return; }
+    if (value == null) { node.append(el("span", "no-reading", "No readings")); return; }
     node.append(String(value));
     if (unit) node.append(el("small", null, " " + unit));
   }
@@ -635,9 +652,6 @@ if (health && $("#health-data")) {
     setValue($('[data-value="stress"]'), worn ? (day.stress ?? "–") : null, "avg");
     setValue($('[data-value="bb"]'), worn ? (day.bb_high != null ? `${day.bb_low}–${day.bb_high}` : "–") : null, "low–high");
     setValue($('[data-value="sleep"]'), day.sleep, "asleep");
-    const fit = day.fit;
-    setValue($('[data-value="fit"]'), fit?.fitness, fit && `fatigue ${fit.fatigue} · form ${fit.form}`, "Not scored yet");
-    setValue($('[data-value="load"]'), fit?.load, null, "Not scored yet");
   }
   function select(i) { selected = i; show(i); }
   document.querySelectorAll(".col").forEach(col => {
@@ -649,7 +663,7 @@ if (health && $("#health-data")) {
   // Day sheet ------------------------------------------------------------------
   const sheet = $("#day-sheet");
   function tile(title, value, unit, sub, muted = false) {
-    const box = el("div", "tile outline"), main = el("span", "tile-value" + (muted ? " muted-value" : ""), String(value));
+    const box = el("div", "tile"), main = el("span", "tile-value" + (muted ? " muted-value" : ""), String(value));
     if (unit) main.append(el("small", null, " " + unit));
     box.append(el("span", "tile-label", title), main);
     if (sub) box.append(el("span", "tile-sub", sub));
@@ -694,14 +708,10 @@ if (health && $("#health-data")) {
         }
         card.append(list);
       }
-      if (w.more) {
-        const more = el("button", "workout-more", w.more);
-        more.type = "button";
-        more.dataset.workout = JSON.stringify(w);
-        more.setAttribute("aria-haspopup", "dialog");
-        more.append(chevron());
-        card.append(more);
-      }
+      const more = el("a", "workout-more", "Full breakdown");
+      more.href = `/training/${w.id}`;
+      more.append(el("span", null, "›"));
+      card.append(more);
       return card;
     });
   }
@@ -733,7 +743,7 @@ if (health && $("#health-data")) {
   $("#show-all-days")?.addEventListener("click", event => { $(".log-section").classList.add("show-more"); event.target.hidden = true; });
 }
 document.querySelectorAll("[data-health-sync]").forEach(button => button.addEventListener("click", async () => {
-  const layout = $(".health-layout-root"), status = $("#health-sync-status"), alert = $("#health-alert");
+  const root = $("[data-sync-root]"), status = $("#health-sync-status"), alert = $("#health-alert");
   const buttons = document.querySelectorAll("[data-health-sync]");
   buttons.forEach(b => b.disabled = true); alert.hidden = true;
   if (button.dataset.polar === "1") {
@@ -747,7 +757,7 @@ document.querySelectorAll("[data-health-sync]").forEach(button => button.addEven
       return;
     }
   }
-  startHistory({start: layout.dataset.start, end: layout.dataset.end}, null, status, job => {
+  startHistory({start: root.dataset.start, end: root.dataset.end}, null, status, job => {
     if (job.error) {
       alert.textContent = /limiting/.test(job.error) ? `${job.error} Your saved days still show below.` : job.error;
       alert.hidden = false; status.textContent = job.days_synced ? historySummary({...job, error: null}) : "";
@@ -758,7 +768,7 @@ document.querySelectorAll("[data-health-sync]").forEach(button => button.addEven
     location.reload();
   }).finally(() => { if (alert.hidden) buttons.forEach(b => b.disabled = false); });
 }));
-if ($(".health-layout-root") && $("[data-health-sync][data-garmin='1']")) {
+if ($("[data-sync-root]") && $("[data-health-sync][data-garmin='1']")) {
   // Pick up a download started elsewhere (Settings, or another tab).
   api("/api/garmin/history").then(job => { if (job.state === "running") watchHistory($("#health-sync-status"), () => location.reload()); }).catch(() => {});
 }

@@ -125,6 +125,7 @@ class FakeGarmin:
         self.chunks_unreadable = False  # Body Battery with chunks=96 answers in a shape the parser can't read
         self.splits = None  # each workout's laps, when the Personal API shares them
         self.details = {}  # activities' own pages by id, which name a triathlon's legs
+        self.recordings = {}  # "details" and "hrTimeInZones": a workout's readings along the way and its time in zones
 
     def exchange(self, api_key):
         if api_key != self.valid_key:
@@ -169,6 +170,8 @@ class FakeGarmin:
             return self.details[path.rpartition("/")[2]]
         if path.startswith("/activity-service/activity/") and path.endswith("/splits") and self.splits is not None:
             return self.splits
+        if path.startswith("/activity-service/activity/") and path.rpartition("/")[2] in self.recordings:
+            return self.recordings[path.rpartition("/")[2]]
         raise ApiError(404)
 
 
@@ -345,9 +348,9 @@ def test_swims_runs_and_rides_keep_their_detail_and_laps():
     assert facts["Duration"] == ("20 min", "12 min swimming · 8 min rest")
     assert facts["Distance"] == ("600 m", "2:02 /100 m") and "Lengths" not in facts  # the card stays short
     details = {f["label"]: (f["value"], f["sub"]) for f in card["details"]}
-    assert card["more"] == "Intervals and lengths" and details["Lengths"] == ("24", "25 m pool")
+    assert details["Lengths"] == ("24", "25 m pool")
     assert details["SWOLF"] == ("47", "Average per length") and details["Strokes"] == ("410", "17.1 per length")
-    intervals, lengths = card["splits"]
+    intervals, lengths = health_view.lap_tables(swim)
     assert intervals["title"] == "Intervals (2)" and intervals["columns"] == ["", "Distance", "Time", "Pace", "Stroke", "SWOLF"]
     assert intervals["rows"][0]["cells"] == ["1", "300 m · 12 lengths", "6:00", "2:00 /100 m", "Freestyle", "47"]
     assert intervals["rows"][1] == {"cells": ["Rest", "", "2:00", "", "", ""], "rest": True}
@@ -360,8 +363,8 @@ def test_swims_runs_and_rides_keep_their_detail_and_laps():
     card = health_view.workout_card(run)
     details = {f["label"]: (f["value"], f["sub"]) for f in card["details"]}
     assert details["Fastest 1 km"] == ("4:51", "mile 8:00 · 5 km 25:30") and "Speed" not in details
-    assert details["Stride"] == ("1.12 m", "Average length") and card["more"] == "Splits and details"
-    [splits] = card["splits"]
+    assert details["Stride"] == ("1.12 m", "Average length")
+    [splits] = health_view.lap_tables(run)
     assert splits["title"] == "Splits every km (7)" and splits["columns"] == ["Km", "Time", "Pace", "Heart rate", "Climb"]
     assert splits["rows"][1]["cells"] == ["2", "5:05", "5:05 /km", "151 bpm", "4 m"]
     assert splits["rows"][-1]["cells"] == ["6.42", "2:00", "4:46 /km", "158 bpm", "–"]
@@ -377,11 +380,11 @@ def test_swims_runs_and_rides_keep_their_detail_and_laps():
     assert facts["Power"] == ("160 W avg", None) and "Speed" not in facts
     assert details["Speed"] == ("26.6 km/h avg", "47.2 max") and details["Cadence"] == ("82 rpm", None)
     assert details["Normalised power"] == ("171 W", None)
-    [splits] = card["splits"]
+    [splits] = health_view.lap_tables(ride)
     assert splits["title"] == "Splits every 5 km (5)" and splits["columns"] == ["Km", "Time", "Speed", "Heart rate"]
     assert splits["rows"][0]["cells"] == ["5", "10:10", "29.5 km/h", "130 bpm"]
     assert splits["rows"][-1]["cells"] == ["22", "4:41", "25.6 km/h", "130 bpm"]
-    assert health_view.workout_card({"type": "strength_training"})["more"] is None
+    assert health_view.lap_tables({"type": "strength_training"}) == []
 
 
 def test_sync_fetches_each_workouts_laps(client, app, account):
@@ -393,10 +396,11 @@ def test_sync_fetches_each_workouts_laps(client, app, account):
     [swim] = client.get(f"/api/health/{day}").json()["activities"]
     assert [lap.get("distance_m") for lap in swim["laps"]] == [300, 0, 50]
     assert client.get("/api/garmin").json()["fifteen_minute_data"]["laps"]["result"] == "available"
+    # The laps are on the workout's own page rather than filling the day's.
     page = client.get(f"/health?start={day}&end={day}").text
-    # The laps open in a sheet from the card's button rather than filling the page.
-    assert 'class="workout-more"' in page and "Intervals and lengths" in page and 'id="workout-sheet"' in page
-    assert "Intervals (2)" in page and "splits-table" not in page
+    assert f'class="workout-more" href="/training/{SWIM["activityId"]}"' in page and "Intervals (2)" not in page
+    page = client.get(f"/training/{SWIM['activityId']}").text
+    assert "<h2>Intervals (2)</h2>" in page and "300 m · 12 lengths" in page and "Through the swim" in page
     assert "Workout laps" in client.get("/settings").text
     # If Garmin doesn't answer for laps next time, the ones already fetched stay.
     account.splits = None
@@ -471,7 +475,7 @@ def test_laps_come_from_the_garmin_account_when_the_personal_api_refuses(client,
     assert len(run["laps"]) == 7 and "splits" in signin.calls
     probe = client.get("/api/garmin").json()["fifteen_minute_data"]["laps"]
     assert probe["result"] == "available from your Garmin account" and len(probe["attempts"]) == 2
-    assert "Splits every km (7)" in client.get(f"/health?start={day}&end={day}").text  # in the card's sheet data
+    assert "Splits every km (7)" in client.get(f"/training/{RUN['activityId']}").text
 
 
 def test_activity_pages_are_followed(client, account):
@@ -610,7 +614,7 @@ def test_health_page_states(client, app, account):
     page = client.get("/health?period=30").text
     assert "26 of 30 days" in page and "Steps per day" in page and "11,234" in page and "49.0" in page
     assert "No watch readings · 3 days" in page  # today and the two days before collapse into one row
-    assert page.count("class=\"col sel\"") == 8  # the latest worn day is selected in all eight charts (sleep and fitness too)
+    assert page.count("class=\"col sel\"") == 6  # the latest worn day is selected in all six charts (sleep too)
     # Intensity minutes: vigorous minutes count twice, as in Garmin Connect (20 moderate + 2 × 35 vigorous).
     assert "<h3>Intensity minutes</h3>" in page and "90<small> min</small>" in page and "2,340 in these 30 days" in page
     assert "546 a week on average" in page and 'class="vig"' in page
@@ -697,8 +701,8 @@ def test_one_day_shows_every_metric_every_15_minutes_and_longer_periods_day_by_d
     assert client.post("/api/garmin/sync", json={"start": str(day), "end": str(day)}).json()["warnings"] == []
     page = client.get(f"/health?start={day}&end={day}").text
     assert "Your day with meals" in page and "Day by day" not in page and 'id="log-heading"' not in page
-    assert '<span class="tile-label">Steps</span><span class="tile-value">11,234</span>' in page and "Goal of 10,000 passed" in page
-    assert "49 <small>bpm</small>" in page and "Day range 45–171" in page and "28 <small>avg</small>" in page
+    assert ">11,234</b>" in page and "Goal of 10,000 passed" in page
+    assert "<b>49</b><small>bpm</small>" in page and "Day range 45–171" in page and "<b>28</b><small>avg</small>" in page
     lanes = [m for m in ("hr", "stress", "steps", "bb", "water") if f'class="lane {m}"' in page]
     assert lanes == ["hr", "stress", "steps", "bb", "water"] and "resting 49" in page and "66 → 51" in page and ">119</span>" in page
     # Steps and stress levels aren't shared by this account: the lanes say so and point to the sign-in.

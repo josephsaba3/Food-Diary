@@ -1,0 +1,33 @@
+{# Shared pieces: the sync button, rings, stat tiles, health tabs and chart parts. Geometry goes in data-pos (see app.js). #}
+{% from "_icons.html" import icon %}
+
+{% macro sync_button(garmin, polar, limited) %}
+{% if garmin.connected or polar.connected %}<button class="sync-btn" type="button" data-health-sync data-garmin="{{ 1 if garmin.connected else 0 }}" data-polar="{{ 1 if polar.connected else 0 }}" {% if limited %}disabled{% endif %}><span class="sync-dot{{ ' off' if not garmin.last_sync_at else '' }}"></span>{% if garmin.last_sync_at %}Synced {{ garmin.last_sync_at|clock }}{% else %}Sync{% endif %}{{ icon('sync', 16) }}</button>{% endif %}
+{% endmacro %}
+
+{% macro sync_messages(limited) %}
+<p class="error health-alert" id="health-alert" role="alert" {% if not limited %}hidden{% endif %}>{% if limited %}Garmin is limiting requests right now. Your saved days still show below. Try syncing again in a few minutes.{% endif %}</p>
+<p class="hint sync-status" id="health-sync-status" role="status"></p>
+{% endmacro %}
+
+{% macro health_tabs(current) %}
+<nav class="seg" aria-label="Health view"><a href="/training" {% if current == 'training' %}aria-current="page"{% endif %}>Training</a><a href="/health" {% if current == 'body' %}aria-current="page"{% endif %}>Body</a></nav>
+{% endmacro %}
+
+{# A ring filled to pct, with the caller's content in the middle. pathLength makes the dash a percentage. #}
+{% macro ring(pct, tone, size=56, stroke=6) %}
+{% set r = (size - stroke) / 2 %}
+<span class="ring {{ tone }}{{ ' big' if size > 70 else '' }}"><svg width="{{ size }}" height="{{ size }}" viewBox="0 0 {{ size }} {{ size }}" aria-hidden="true"><circle class="ring-track" cx="{{ size / 2 }}" cy="{{ size / 2 }}" r="{{ r }}" stroke-width="{{ stroke }}"/>{% if pct %}<circle class="ring-arc" cx="{{ size / 2 }}" cy="{{ size / 2 }}" r="{{ r }}" stroke-width="{{ stroke }}" pathLength="100" stroke-dasharray="{{ pct }} 100"/>{% endif %}</svg><span class="ring-mid">{{ caller() }}</span></span>
+{% endmacro %}
+
+{% macro stat(label, value, sub=None, tone='', unit=None) %}
+<div class="tile {{ tone }}"><span class="tile-label">{{ label }}</span><span class="tile-value">{{ value }}{% if unit %} <small>{{ unit }}</small>{% endif %}</span>{% if sub %}<span class="tile-sub">{{ sub }}</span>{% endif %}</div>
+{% endmacro %}
+
+{% macro gridlines(lines) %}{% for g in lines %}<div class="gl" data-pos="bottom:{{ '%.2f'|format(g.bottom) }}%"><span>{{ g.label }}</span></div>{% endfor %}{% endmacro %}
+
+{% macro xaxis(axis) %}<div class="xl" aria-hidden="true">{% for l in axis %}<span class="align-{{ l.align }}{{ ' minor' if l.minor else '' }}" data-pos="left:{{ '%.2f'|format(l.left) }}%">{{ l.text }}</span>{% endfor %}</div>{% endmacro %}
+
+{% macro bars(rows) %}<div class="eaten">{% for r in rows %}<div class="eaten-row"><span>{{ r.name }}</span><b>{{ r.value }}</b><span class="bar-track" aria-hidden="true"><i data-pos="width:{{ '%.1f'|format(r.width) }}%"></i></span></div>{% endfor %}</div>{% endmacro %}
+
+{% macro facts(rows) %}<table class="t facts"><tbody>{% for r in rows %}<tr><th scope="row">{{ r.label }}</th><td>{{ r.value }}{% if r.sub %}<span class="sub">{{ r.sub }}</span>{% endif %}</td></tr>{% endfor %}</tbody></table>{% endmacro %}
