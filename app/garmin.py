@@ -1062,7 +1062,8 @@ class GarminLink:
             answer = data.message if isinstance(data, _Failed) else describe_answer(data)
             self._probed("laps", "available from your Garmin account" if laps is not None else "error",
                          [*self.probes.get("laps", {}).get("attempts", []), {"request": request, "answer": answer}])
-        self.laps_account = laps is not None
+        # One workout without readable laps doesn't stop the others being asked for once laps have worked.
+        self.laps_account = laps is not None or self.laps_account is True
         return laps
 
     def _activity(self, activity_id):
@@ -1214,11 +1215,17 @@ class GarminLink:
                     or_(HealthActivity.day.between(workouts_from, end),
                         HealthActivity.activity_id.in_([s["id"] for s in summaries]))))}
             summaries = self._add_legs(summaries, stored)
-            for summary in summaries:  # laps don't change once a workout is saved: keep those already fetched
-                laps = stored.get(summary["id"], {}).get("laps")
-                asked = summary["id"] in stored and summary["date"] < start.isoformat()
-                if laps is None and summary.get("distance_km") and not asked:
-                    laps = self._laps(summary["id"], summary.get("type"))
+            for summary in summaries:
+                before = stored.get(summary["id"], {})
+                laps = before.get("laps")
+                # Laps can be corrected in Garmin Connect (new elevation data, say), so ask again for the days being
+                # synced and for any workout that has changed; keep the laps already here if Garmin doesn't answer.
+                changed = {k: v for k, v in before.items() if k != "laps"} != summary
+                in_range = summary["date"] >= start.isoformat()
+                downloaded = laps is not None and date.fromisoformat(summary["date"]) in skip
+                if summary.get("distance_km") and (changed or (in_range and not downloaded)):
+                    fresh = self._laps(summary["id"], summary.get("type"))
+                    laps = fresh if fresh is not None else laps
                 if laps is not None:
                     summary["laps"] = laps
             with self.sessions.begin() as db:

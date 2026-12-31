@@ -384,7 +384,7 @@ def test_swims_runs_and_rides_keep_their_detail_and_laps():
     assert health_view.workout_card({"type": "strength_training"})["more"] is None
 
 
-def test_sync_fetches_each_workouts_laps_once(client, app, account):
+def test_sync_fetches_each_workouts_laps(client, app, account):
     client.post("/api/garmin/key", json={"api_key": KEY})
     day = today()
     account.activities = [{**SWIM, "startTimeLocal": f"{day} 16:33:00"}]
@@ -398,11 +398,65 @@ def test_sync_fetches_each_workouts_laps_once(client, app, account):
     assert 'class="workout-more"' in page and "Intervals and lengths" in page and 'id="workout-sheet"' in page
     assert "Intervals (2)" in page and "splits-table" not in page
     assert "Workout laps" in client.get("/settings").text
-    # Laps don't change once a workout is saved, so the next sync doesn't ask again.
-    account.calls.clear()
+    # If Garmin doesn't answer for laps next time, the ones already fetched stay.
+    account.splits = None
     client.post("/api/garmin/sync", json={})
-    assert not [c for c in account.calls if c[0].endswith("/splits")]
     assert client.get(f"/api/health/{day}").json()["activities"][0]["laps"] == swim["laps"]
+
+
+def ride_with_climbs(day, *climbs):
+    ride = {"activityId": 21000000009, "activityName": "Ride", "activityType": {"typeKey": "cycling"},
+            "startTimeLocal": f"{day} 13:55:00", "distance": 5000.0 * len(climbs), "duration": 850.0 * len(climbs),
+            "elevationGain": float(sum(climbs))}
+    return ride, {"lapDTOs": [{"distance": 5000.0, "duration": 850.0, "elevationGain": climb} for climb in climbs]}
+
+
+def stored_climbs(client, day):
+    [ride] = client.get(f"/api/health/{day}").json()["activities"]
+    return [lap.get("elevation_gain_m") for lap in ride["laps"]]
+
+
+def test_syncing_a_day_picks_up_laps_corrected_in_garmin_connect(client, account):
+    client.post("/api/garmin/key", json={"api_key": KEY})
+    day = today()
+    ride, account.splits = ride_with_climbs(day, 10, 20)
+    account.activities = [ride]
+    client.post("/api/garmin/sync", json={})
+    assert stored_climbs(client, day) == [10, 20]
+    # Only the laps differ: the ride's own total was already up to date.
+    account.splits = ride_with_climbs(day, 28, 60)[1]
+    client.post("/api/garmin/sync", json={})
+    assert stored_climbs(client, day) == [28, 60]
+
+
+def test_an_older_workouts_laps_are_fetched_again_only_when_it_changed(client, account):
+    client.post("/api/garmin/key", json={"api_key": KEY})
+    day = (today() - timedelta(days=10)).isoformat()
+    ride, account.splits = ride_with_climbs(day, 10, 20)
+    account.activities = [ride]
+    client.post("/api/garmin/sync", json={"start": day, "end": day})
+    account.calls.clear()
+    client.post("/api/garmin/sync", json={"days": 1})  # today's sync lists the last 28 days' workouts too
+    assert not [c for c in account.calls if c[0].endswith("/splits")]
+    ride, account.splits = ride_with_climbs(day, 28, 60)
+    account.activities = [ride]
+    client.post("/api/garmin/sync", json={"days": 1})
+    assert stored_climbs(client, day) == [28, 60]
+
+
+def test_one_workout_without_laps_doesnt_stop_the_others(client, account, signin):
+    client.post("/api/garmin/key", json={"api_key": KEY})
+    client.post("/api/garmin/account/login", json={"email": "me@example.com", "password": FakeSignIn.PASSWORD})
+    day = today()
+    ride, signin.splits = ride_with_climbs(day, 10, 20)
+    account.activities = [ride]
+    client.post("/api/garmin/sync", json={})
+    signin.splits = None  # Garmin answers 404 once
+    client.post("/api/garmin/sync", json={})
+    assert stored_climbs(client, day) == [10, 20]
+    signin.splits = ride_with_climbs(day, 28, 60)[1]
+    client.post("/api/garmin/sync", json={})
+    assert stored_climbs(client, day) == [28, 60]
 
 
 def test_laps_come_from_the_garmin_account_when_the_personal_api_refuses(client, app, account, signin):
