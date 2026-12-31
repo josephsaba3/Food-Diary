@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% from "_ui.html" import sync_button, sync_messages, health_tabs, stat, gridlines, xaxis, bars %}
+{% block title %}Training · Food diary{% endblock %}
+{% block sync %}{{ sync_button(garmin, polar, limited) }}{% endblock %}
+{% macro session(s) %}
+<a class="session-row" href="/training/{{ s.id }}"><span class="badge-icon">{{ icon(s.icon, 22) }}</span><b class="n">{{ s.name }}</b><span class="when">{{ s.when }}</span><span class="when">{{ s.sub }}</span><span class="load">{% if s.load is not none %}<b>{{ s.load }}</b> load{% endif %}</span>{{ icon('right', 20) }}</a>
+{% endmacro %}
+{% block content %}
+{% set v = view %}
+<main id="main" class="page wide training" data-sync-root data-start="{{ end - days_ago[7] }}" data-end="{{ end }}">
+  <div class="between">{{ health_tabs('training') }}{% if end != today %}<p class="hint">{{ v.when }} · <a class="text-link" href="/training">Back to today</a></p>{% endif %}</div>
+  {{ sync_messages(limited) }}
+  {% if not garmin.connected and not v.sessions %}
+  <section class="card unlinked">
+    <span class="round" aria-hidden="true">{{ icon('bike', 26) }}</span>
+    <h1>Link your Garmin to track your training</h1>
+    <p>Your fitness, fatigue and form are worked out from the workouts your watch records.</p>
+    <a class="btn primary" href="/settings#garmin">Open Settings</a>
+  </section>
+  {% else %}
+  <div class="hero-grid">
+    <section class="card hero" aria-labelledby="fitness-heading">
+      <p class="eyebrow">{{ v.eyebrow }}</p>
+      <h1 id="fitness-heading">{{ v.headline }}</h1>
+      <p class="lede">{{ v.lede }}</p>
+      <div class="tiles two fitness-tiles">{% for x in v.tiles %}{{ stat(x.label, x.value, x.sub, x.tone ~ (' lead' if loop.first else '')) }}{% endfor %}</div>
+      {% if v.races %}<div class="countdowns">{% for r in v.races %}<p><b>{{ r.days }}</b><span>{{ 'day' if r.days == 1 else 'days' }} to {{ r.name }}, {{ r.label }}</span></p>{% endfor %}</div>
+      {% else %}<p class="hint"><a class="text-link" href="/settings#training">Add your races</a> to count down to them.</p>{% endif %}
+    </section>
+
+    {% set t = v.trend %}
+    <section class="card" id="trend" aria-label="Fitness over time" data-read='{{ t.points|tojson }}'>
+      <div class="between">
+        <p class="read" aria-live="polite" data-readout>{{ t.points[-1] }}</p>
+        <nav class="seg" aria-label="Period">{% for days, label in spans.items() %}<a href="/training?span={{ days }}{% if end != today %}&amp;end={{ end }}{% endif %}#trend" {% if v.span == days %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+      </div>
+      <div class="lane tall">
+        <div class="lane-label"><h2>Fitness and fatigue</h2><span class="keys"><span><i class="ln g"></i>Fitness</span><span><i class="ln b"></i>Fatigue</span></span></div>
+        <div class="lane-plot" data-lane role="img" aria-label="Fitness and fatigue over {{ spans[v.span] }}. Fitness is {{ v.tiles[0].value }} and fatigue {{ v.tiles[1].value }}.">
+          {{ gridlines(t.lines) }}
+          <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path class="fill-g" d="{{ t.area }}"/><path class="line-b" d="{{ t.fatigue }}"/><path class="line-g thick" d="{{ t.fitness }}"/></svg>
+          <span class="tcursor" hidden></span>
+        </div>
+      </div>
+      <div class="lane">
+        <div class="lane-label"><h2>Form</h2><span>Fitness minus fatigue, day before</span></div>
+        <div class="lane-plot" data-lane role="img" aria-label="Form over {{ spans[v.span] }}, now {{ v.tiles[2].value }}">
+          {{ gridlines(t.form_lines) }}
+          <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path class="line-a" d="{{ t.form }}"/></svg>
+          <span class="tcursor" hidden></span>
+        </div>
+      </div>
+      <div class="lane">
+        <div class="lane-label"><h2>Load</h2><span>An hour at {{ v.threshold }} bpm is 100</span></div>
+        <div class="lane-plot" data-lane role="img" aria-label="Training load each day">
+          {{ gridlines(t.load_lines) }}
+          {% for b in t.bars %}<i class="load-bar" data-pos="left:{{ '%.3f'|format(b.left) }}%;width:{{ '%.3f'|format(b.width) }}%;height:{{ '%.2f'|format(b.height) }}%"></i>{% endfor %}
+          <span class="tcursor" hidden></span>
+        </div>
+      </div>
+      {{ xaxis(t.axis) }}
+    </section>
+  </div>
+
+  <div class="wide-two">
+    {% set b = v.build %}
+    <section class="card" aria-labelledby="build-heading">
+      {% if b %}
+      <h2 id="build-heading">This build against {{ b.past_date.year }}</h2>
+      <p class="hint">Fitness in the 20 weeks before race day.{% if b.then %} At this point before {{ b.name }} it was {{ b.then }}; now it’s {{ b.now }}. It’s context, not a target.{% endif %}</p>
+      <div class="lane build"><div class="lane-plot" role="img" aria-label="Fitness before race day, this build against {{ b.name }}. This build is at {{ b.now }}, {{ b.out }} days out.">
+        {{ gridlines(b.lines) }}
+        {% for m in b.marks %}<span class="race-mark" data-pos="left:{{ '%.2f'|format(m.left) }}%"><span>{{ m.name }}<br>{{ m.date }}</span></span>{% endfor %}
+        <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path class="line-past" d="{{ b.past }}"/>{% if b.path %}<path class="line-g thick" d="{{ b.path }}"/>{% endif %}</svg>
+        {% if b.dot %}<span class="now-dot" data-pos="left:{{ '%.2f'|format(b.dot.left) }}%;bottom:{{ '%.2f'|format(b.dot.bottom) }}%"></span>{% endif %}
+      </div></div>
+      {{ xaxis(b.axis) }}
+      <p class="keys"><span><i class="ln g"></i>To {{ b.goal.name }}, {{ b.goal.date.day }} {{ b.goal.date.strftime('%B %Y') }}</span><span><i class="ln past"></i>To {{ b.name }}, {{ b.past_date.day }} {{ b.past_date.strftime('%B %Y') }} (dashed)</span></p>
+      {% else %}
+      <h2 id="build-heading">This build against a past one</h2>
+      <p class="hint">Add a race ahead and import a past build in <a class="text-link" href="/settings#training">Settings</a>, and both show here by weeks before race day.</p>
+      {% endif %}
+    </section>
+    <section class="card">
+      <h2>How fast fitness is changing</h2>
+      <p class="hint">Gains of about 5 to 8 a week are the usual upper range.</p>
+      <table class="t"><thead><tr><th scope="col">Over the last</th><th scope="col">From</th><th scope="col">Change</th></tr></thead>
+        <tbody>{% for c in v.changes %}<tr><th scope="row">{{ c.label }}</th><td>{{ c.from }}</td><td>{{ c.change }}</td></tr>{% endfor %}</tbody></table>
+      <h2 class="spaced">Load by week</h2>
+      {% set rows = [] %}{% for w in v.weeks %}{% set _ = rows.append({'name': w.label, 'value': w.text, 'width': w.width}) %}{% endfor %}{{ bars(rows) }}
+    </section>
+  </div>
+
+  <section class="card" aria-labelledby="sessions-heading">
+    <h2 id="sessions-heading">Sessions</h2>
+    {% if v.sessions %}
+    <div class="session-list">{% for s in v.sessions %}{{ session(s) }}{% endfor %}</div>
+    {% if v.earlier %}<details class="more-sessions"><summary>{{ v.earlier|length }} earlier {{ 'session' if v.earlier|length == 1 else 'sessions' }}</summary><div class="session-list">{% for s in v.earlier %}{{ session(s) }}{% endfor %}</div></details>{% endif %}
+    {% else %}<p class="hint">No workouts recorded yet. They appear here after your watch syncs.</p>{% endif %}
+    {% for note in v.notes %}<p class="hint notes">{{ note }}</p>{% endfor %}
+    <p class="hint notes">From your Garmin workouts since {{ v.since }}. Your resting {{ v.resting }}, threshold {{ v.threshold }} and maximum {{ v.maximum }} bpm are estimates.</p>
+  </section>
+  {% endif %}
+</main>
+{% endblock %}

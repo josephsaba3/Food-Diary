@@ -1,4 +1,5 @@
 """Run against an isolated DB; never adds synthetic entries to the user's diary."""
+import json
 import os
 import re
 import socket
@@ -20,8 +21,11 @@ from playwright.sync_api import expect, sync_playwright
 
 from app.config import Settings
 from app.main import create_app
-from app import diary
+from app import diary, garmin
+from app.models import ActivityDetail, HealthActivity
 from app.schemas import MealInput
+
+RIDE = 7001
 
 
 def run():
@@ -38,6 +42,16 @@ def run():
         with app.state.sessions() as db:
             diary.save_meal(db, date(2026, 9, 23), "breakfast", MealInput(food="Instant oats, lactose-free milk and honey", time="08:00", expected_version=0))
             diary.save_meal(db, date(2026, 9, 23), "dinner", MealInput(food="Mushroom risotto", time="19:00", symptoms="Bloating at 9 pm", expected_version=0))
+        with app.state.sessions.begin() as db:  # a made-up hour's ride, in the middle of the ocean
+            steps = range(0, 3601, 30)
+            ride = {"id": RIDE, "date": "2026-09-24", "start": "2026-09-24T07:00", "type": "road_biking", "name": "Ocean ride",
+                    "duration_minutes": 60.0, "distance_km": 27.0, "avg_hr": 140, "max_hr": 165, "elevation_gain_m": 90}
+            detail = {"trace": {"t": list(steps), "d": [t * 7.5 for t in steps], "hr": [120 + t % 40 for t in steps],
+                                "speed": [27.0] * len(steps), "elevation": [20 + t % 300 / 10 for t in steps]},
+                      "route": [[t / 1e5, 1 + t % 900 / 1e5] for t in steps], "zones_estimated": False,
+                      "zones": [{"zone": z, "seconds": 720, "low": low} for z, low in enumerate((95, 114, 133, 152, 171), 1)]}
+            db.add(HealthActivity(activity_id=RIDE, day=date(2026, 9, 24), summary=json.dumps(ride)))
+            db.add(ActivityDetail(activity_id=RIDE, data=json.dumps(detail), fingerprint=garmin.fingerprint(ride)))
         server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
         thread = threading.Thread(target=server.run, daemon=True)
         thread.start()
@@ -61,6 +75,7 @@ def run():
             browser = p.chromium.launch(executable_path=executable, headless=True)
             context = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, device_scale_factor=1)
             page = context.new_page()
+            page.set_default_timeout(6000)
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(origin + "/?date=2026-09-24")
@@ -69,7 +84,7 @@ def run():
             page.wait_for_url("**/?date=2026-09-24")
             assert page.locator(".tl-row").count() == 6 and page.locator(".empty-slot").count() == 6
             # Copy from yesterday: food only, never yesterday's time or symptoms.
-            page.get_by_text("Copy from yesterday").click()
+            page.get_by_text("Copy from the day before").click()
             assert page.locator("[data-copy]").count() == 3
             page.get_by_role("menuitem", name=re.compile("Dinner as today")).click()
             page.wait_for_selector("#log-sheet[open]")
@@ -132,12 +147,36 @@ def run():
             page.locator("#toast").evaluate("el => el.hidden = true")
             page.evaluate("document.activeElement.blur(); window.scrollTo(0, 0)")
             page.screenshot(path=str(artifacts / "mobile.png"), full_page=True)
-            for path in ("/?date=2026-09-24", "/week?end=2026-09-24", "/report?start=2026-09-20&end=2026-09-24&notes=1", "/health"):
+            for path in ("/?date=2026-09-24", "/week?end=2026-09-24", "/report?start=2026-09-20&end=2026-09-24&notes=1", "/health", "/training", f"/training/{RIDE}"):
                 page.goto(origin + path)
                 for width in (320, 390, 760, 1024, 1440):
                     page.set_viewport_size({"width": width, "height": 900})
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"overflow at {width} on {path}"
+            # The ride's chart reads every lane at the moment pointed at, or with the arrow keys.
+            page.set_viewport_size({"width": 1440, "height": 900})
+            readout, lane = page.locator("#trace [data-readout]"), page.locator("#trace [data-lane]").first
+            lane.scroll_into_view_if_needed()
+            box = lane.bounding_box()
+            page.mouse.move(box["x"] + box["width"] / 2, box["y"] + 20)
+            expect(readout).to_contain_text("30:00")
+            assert page.locator("#trace .tcursor:visible").count() == page.locator("#trace [data-lane]").count() >= 3
+            page.mouse.move(5, 5)
+            expect(readout).to_contain_text("Point at or tap")
+            lane.press("ArrowLeft")
+            expect(readout).to_contain_text("bpm")
+            page.goto(origin + "/training")
+            expect(page.locator("#trend [data-readout]")).to_contain_text("fitness")
+            # Light and dark: the button switches, the choice lasts, and paper stays white.
+            assert page.evaluate("document.documentElement.dataset.theme") == "light"
+            page.locator("[data-theme-toggle]").first.click()
             page.goto(origin + "/report?start=2026-09-20&end=2026-09-24")
+            background = "getComputedStyle(document.body).backgroundColor"
+            assert page.evaluate("document.documentElement.dataset.theme") == "dark" and page.evaluate(background) != "rgb(255, 255, 255)"
+            page.screenshot(path=str(artifacts / "desktop-dark.png"), full_page=True)
+            page.emulate_media(media="print")
+            assert page.evaluate(background) == "rgb(255, 255, 255)" and not page.locator(".top").is_visible()
+            page.emulate_media(media="screen")
+            page.locator("[data-theme-toggle]").first.click()
             assert "Mushroom risotto" in page.locator(".report-doc").inner_text()
             page.goto(origin + "/?date=2026-09-24")
             page.set_viewport_size({"width": 1440, "height": 900})
@@ -156,7 +195,7 @@ def run():
             browser.close()
         server.should_exit = True
         thread.join(timeout=5)
-        print("Browser checks passed: copy from yesterday (food only), log sheet save/reload, symptom shortcuts, failed-save recovery, note conflicts, settings and logout. No overflow on Today, Week, Report or Health at 320/390/760/1024/1440px; no JS errors.")
+        print("Browser checks passed: copy from yesterday (food only), log sheet save/reload, symptom shortcuts, failed-save recovery, note conflicts, settings and logout. The ride's chart reads out, and light and dark switch while printing stays white. No overflow on Today, Week, Report, Training, a ride or Health at 320/390/760/1024/1440px; no JS errors.")
 
 
 if __name__ == "__main__":

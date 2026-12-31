@@ -144,3 +144,23 @@ class PolarNight(Base):
     # Polar's answers for the night, as given: {"sleep": ..., "nightly_recharge": ...}.
     raw: Mapped[str] = mapped_column(Text, default="{}")
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ActivityDetail(Base):
+    """One workout's fuller recording from Garmin (readings along the way, heart rate zones, route) as JSON.
+
+    Kept apart from health_activities, which every sync rewrites. fingerprint is the workout's summary as it stood when
+    this was fetched, so an edited workout is fetched again."""
+    __tablename__ = "activity_details"
+    activity_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    data: Mapped[str] = mapped_column(Text)
+    fingerprint: Mapped[str] = mapped_column(String(80), default="")
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Preference(Base):
+    """The owner's own training settings (races, a past build to compare with) as JSON, by name."""
+    __tablename__ = "preferences"
+    name: Mapped[str] = mapped_column(String(40), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

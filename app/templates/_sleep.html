@@ -1,8 +1,8 @@
 {# The night before a day: stages over time (Polar's hypnogram), sleeping heart rate on the same clock, and each stage's share. #}
 {% set sl = sleep %}
-<section class="health-section sleep-night" id="sleep" aria-labelledby="sleep-heading">
+<section class="card sleep-night" id="sleep" aria-labelledby="sleep-heading">
   <div class="section-title"><h2 id="sleep-heading">Sleep</h2>{% if sl.total %}<span class="sleep-total">{{ sl.total }} <small>asleep</small></span>{% endif %}</div>
-  <p class="section-sub">{{ [sl.window, 'score ' ~ sl.score if sl.score is not none else none, 'sleep charge ' ~ sl.charge if sl.charge else none, 'from your ' ~ sl.source]|select|join(' · ') }}</p>
+  <p class="hint">{{ [sl.window, 'score ' ~ sl.score if sl.score is not none else none, 'sleep charge ' ~ sl.charge if sl.charge else none, 'from your ' ~ sl.source]|select|join(' · ') }}</p>
   {% set ch = sl.chart %}
   {% if ch %}
   <div class="hypno">

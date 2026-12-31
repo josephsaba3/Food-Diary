@@ -1,5 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Report · Food diary{% endblock %}
+{% block styles %}{# The printed report has its own frozen stylesheet, so restyling the app can't change the PDF. #}
+  <link rel="stylesheet" media="screen" href="{{ asset['app.css'] }}">
+  <link rel="stylesheet" media="print" href="{{ asset['report-print.css'] }}">{% endblock %}
 {% block content %}
 {% set v = view %}
 <main id="main" class="page wide report">
@@ -7,7 +10,7 @@
     <div><p class="eyebrow">For your dietitian</p><h1>Report</h1></div>
   </header>
   <div class="report-layout">
-    <form class="report-form no-print" method="get" action="/report" id="report-form">
+    <form class="report-form card no-print" method="get" action="/report" id="report-form">
       <div class="field-group">
         <span class="caps">Dates</span>
         <div class="range-pick">
@@ -38,6 +41,10 @@
 
     <section class="report-preview" aria-labelledby="preview-heading">
       <span class="caps no-print" id="preview-heading">Preview</span>
+      <div class="report-actions no-print">
+        <button class="btn primary big" type="button" id="print-report" {% if not v.days %}disabled{% endif %}>{{ icon('print', 20) }}Print or save as PDF</button>
+        <p class="hint">Opens your device’s print menu, where you can save it as a PDF or share it. It always prints on white.</p>
+      </div>
       <article class="report-doc">
         <div class="doc-head"><b>Food &amp; symptom diary</b><span>{{ v.label }} · {{ v.meal_count }} {{ 'meal' if v.meal_count == 1 else 'meals' }}</span></div>
         {% for d in v.days %}
@@ -57,10 +64,6 @@
         <p class="muted small">Nothing logged in these dates.</p>
         {% endfor %}
       </article>
-      <div class="report-actions no-print">
-        <button class="btn primary big" type="button" id="print-report" {% if not v.days %}disabled{% endif %}>{{ icon('print', 20) }}Print or save as PDF</button>
-        <p class="hint">Opens your device’s print menu, where you can save it as a PDF or share it.</p>
-      </div>
     </section>
   </div>
 </main>

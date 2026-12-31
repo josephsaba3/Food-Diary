@@ -4,8 +4,8 @@
 <main id="main" class="page settings-page">
   <header class="page-head"><div><p class="eyebrow">Your diary, connected</p><h1>Settings</h1></div></header>
   <p class="lede">Link your Garmin and Polar, log meals with Claude, keep a copy or bring entries over.</p>
-  <section class="settings-section"><h2>Connect Claude</h2><p>In Claude, open Settings → Connectors → Add custom connector and paste this server URL. Sign in with your diary password and approve the connection.</p><label for="mcp-url">Server URL</label><div class="copy-field"><input id="mcp-url" readonly value="{{ mcp_url }}"><button class="btn" id="copy-url" type="button">Copy</button></div><p class="small muted">The connection can read and update meals and daily notes. You can disconnect it here at any time.</p><button class="btn" id="disconnect" type="button">Disconnect all connections</button><p id="connection-status" role="status" class="small"></p></section>
-  <section class="settings-section" id="garmin"><h2>Garmin</h2>
+  <section class="card settings-section"><h2>Connect Claude</h2><p>In Claude, open Settings → Connectors → Add custom connector and paste this server URL. Sign in with your diary password and approve the connection.</p><label for="mcp-url">Server URL</label><div class="copy-field"><input id="mcp-url" readonly value="{{ mcp_url }}"><button class="btn" id="copy-url" type="button">Copy</button></div><p class="small muted">The connection can read and update meals and daily notes. You can disconnect it here at any time.</p><button class="btn" id="disconnect" type="button">Disconnect all connections</button><p id="connection-status" role="status" class="small"></p></section>
+  <section class="card settings-section" id="garmin"><h2>Garmin</h2>
     {% if garmin.connected %}
     <p>Linked with your Garmin Connect Personal API key. Steps, heart rate, Body Battery, stress, SpO2 and workouts sync into the diary, with sleep and HRV too unless Polar has the night{% if garmin.synced_days.count %} — {{ garmin.synced_days.count }} {{ 'day' if garmin.synced_days.count == 1 else 'days' }} so far{% endif %}.</p>
     <p class="small muted">{% if garmin.last_sync_at %}Last synced {{ garmin.last_sync_at|localtime }}.{% else %}Not synced yet.{% endif %}</p>
@@ -14,13 +14,13 @@
     <p class="small muted">Longer downloads keep running in the background, a few minutes per month of history, a week at a time so Garmin doesn’t limit it. New days also sync automatically every few hours.</p>
     {% set acct = garmin.account %}
     <div class="garmin-account" id="garmin-account">
-      <h3>Steps and stress every 15 minutes</h3>
+      <h3>Steps, stress and full workout recordings</h3>
       {% if acct.linked %}
-      <p class="small">Signed in to your Garmin account{% if acct.linked_at %} since {{ acct.linked_at|localtime }}{% endif %}. Steps and stress levels every 15 minutes come from it; everything else still comes from your API key.</p>
+      <p class="small">Signed in to your Garmin account{% if acct.linked_at %} since {{ acct.linked_at|localtime }}{% endif %}. Steps and stress levels every 15 minutes come from it, and so do workout laps, recordings and heart rate zones when your API key doesn’t give them.</p>
       {% if acct.error %}<p class="error">{{ acct.error }}</p>{% endif %}
       <button class="btn" id="garmin-account-unlink" type="button">Sign out of Garmin account</button>
       {% else %}
-      <p class="small muted">Garmin’s Personal API only gives daily totals for these. Signing in with your Garmin Connect account gets them every 15 minutes, for past days too. This uses Garmin’s own sign-in the way open-source Garmin tools do: it isn’t supported by Garmin and may stop working without notice. Your password goes to Garmin once and isn’t stored; the diary keeps Garmin’s sign-in token, encrypted.</p>
+      <p class="small muted">Garmin’s Personal API only gives daily totals for these. Signing in with your Garmin Connect account gets them every 15 minutes, for past days too, and lets a workout’s page show its heart rate, speed, elevation, zones and route. This uses Garmin’s own sign-in the way open-source Garmin tools do: it isn’t supported by Garmin and may stop working without notice. Your password goes to Garmin once and isn’t stored; the diary keeps Garmin’s sign-in token, encrypted.</p>
       <form class="stack-form" id="garmin-account-form" autocomplete="on">
         <label for="garmin-email">Garmin Connect email</label><input id="garmin-email" name="email" type="email" autocomplete="username" spellcheck="false" required>
         <label for="garmin-password">Password</label><input id="garmin-password" name="password" type="password" autocomplete="current-password" required>
@@ -35,9 +35,9 @@
       <p id="garmin-account-status" role="status" class="small"></p>
     </div>
     <details class="token-details" id="garmin-detail-check"><summary>Detailed data from Garmin</summary>
-      <p class="small muted">What Garmin answered when the diary first fetched each kind of 15-minute data, and each workout’s laps, since the server last started. Only the shape of each answer is shown.</p>
+      <p class="small muted">What Garmin answered when the diary first fetched each kind of 15-minute data, and each workout’s laps, full recording and zones, since the server last started. Only the shape of each answer is shown.</p>
       <dl class="detail-check small">
-        {% for kind, label in (("steps", "Steps"), ("stress", "Stress levels"), ("body_battery", "Body Battery"), ("laps", "Workout laps")) %}
+        {% for kind, label in (("steps", "Steps"), ("stress", "Stress levels"), ("body_battery", "Body Battery"), ("laps", "Workout laps"), ("trace", "Workout recording"), ("zones", "Heart rate zones")) %}
         {% set probe = garmin.fifteen_minute_data[kind] %}
         <dt>{{ label }}</dt><dd><strong>{{ probe.result|capitalize }}</strong>{% for a in probe.attempts or [] %}<br><code>{{ a.request }}</code> → {{ a.answer }}{% endfor %}</dd>
         {% endfor %}
@@ -61,7 +61,7 @@
     {% endif %}
     <p id="garmin-status" role="status" class="small"></p>
   </section>
-  <section class="settings-section" id="polar"><h2>Polar</h2>
+  <section class="card settings-section" id="polar"><h2>Polar</h2>
     <p>Sleep comes from your Polar watch: sleep length and timing, overnight HRV, sleeping heart rate and Nightly Recharge. Heart rate, SpO2, steps, Body Battery, stress and workouts stay with Garmin.</p>
     {% if polar_flash %}<p class="{{ 'error' if not polar_flash.startswith('Polar linked.') else '' }}" role="status">{{ polar_flash }}</p>{% endif %}
     {% if polar.connected %}
@@ -94,7 +94,20 @@
     {% endif %}
     <p id="polar-status" role="status" class="small"></p>
   </section>
-  <section class="settings-section" id="alerts"><h2>Stress alerts</h2>
+  <section class="card settings-section" id="training"><h2>Training</h2>
+    <p>Your races count down on the Training page. The goal race is the one your build is compared for.</p>
+    <form id="races-form" class="races-form">
+      {% for i in range(4) %}{% set r = races[i] if i < races|length else none %}
+      <div class="race-row"><label>Race<input name="name" maxlength="60" value="{{ r.name if r else '' }}" placeholder="e.g. Sprint triathlon"></label><label>Date<input type="date" name="date" value="{{ r.date if r else '' }}"></label><label class="goal"><input type="radio" name="goal" value="{{ i }}" {% if r and r.goal %}checked{% endif %}>Goal</label></div>
+      {% endfor %}
+      <button class="btn primary" type="submit">Save races</button>
+      <p id="races-status" role="status" class="small"></p>
+    </form>
+    <h3>A past build to compare with</h3>
+    {% if past %}<p class="small">Comparing with {{ past.name }}, {{ past.date.day }} {{ past.date.strftime('%B %Y') }}.</p>{% else %}<p class="small muted">Import your fitness before an earlier race, and Training draws this build against it. Claude can make the file for you.</p>{% endif %}
+    <form id="past-build-form" class="stack-form"><label for="past-build-file">Past build file</label><input type="file" id="past-build-file" accept="application/json,.json" required><div class="actions"><button class="btn" type="submit">{{ 'Replace' if past else 'Import' }} build</button>{% if past %}<button class="btn" id="past-build-remove" type="button">Remove it</button>{% endif %}</div><p id="past-build-status" role="status" class="small"></p></form>
+  </section>
+  <section class="card settings-section" id="alerts"><h2>Stress alerts</h2>
     <p>Get a notification on this phone when your watch reads high stress ({{ alerts.level }}+) for {{ alerts.minutes }} minutes or more, so you can step in before it builds.</p>
     {% if not garmin.connected %}<p class="small">Link Garmin above first: alerts come from your watch’s stress readings.</p>
     {% elif not garmin.account.linked %}<p class="small muted">Without the Garmin account sign-in above, alerts use Garmin’s own stress periods from Body Battery, which are coarser than stress every 15 minutes.</p>{% endif %}
@@ -111,8 +124,8 @@
     <ul class="alert-list small">{% for a in alerts.recent %}<li><a href="/health?period=1&amp;start={{ a.day }}&amp;end={{ a.day }}#timeline">{{ a.day }}</a> · high from {{ a.start }} for {{ a.minutes }} min{% if a.average is not none %}, average {{ a.average }}, peak {{ a.peak }}{% endif %}</li>{% endfor %}</ul>{% endif %}
     {% else %}<p class="small muted">Stress checks are turned off on the server (<code>STRESS_CHECK_MINUTES=0</code>).</p>{% endif %}
   </section>
-  <section class="settings-section"><h2>Export your diary</h2><p>Download meals, symptoms and notes as a JSON file you can import again.</p><form action="/export" method="get" class="export-form"><div><label for="export-start">From</label><input type="date" id="export-start" name="start" value="{{ export_start }}" required></div><div><label for="export-end">To</label><input type="date" id="export-end" name="end" value="{{ today }}" required></div><button class="btn primary" type="submit">Download diary</button></form></section>
-  <section class="settings-section"><h2>Import entries</h2><p>Choose a Food diary JSON file. Existing meals and notes stay as they are.</p><form id="import-form"><label for="import-file">Diary file</label><input type="file" id="import-file" accept="application/json,.json" required><button class="btn" type="submit">Import diary</button><p id="import-status" role="status" class="small"></p></form></section>
-  <section class="settings-section"><h2>Session</h2><p class="muted">Dates and times use {{ timezone.replace('_', ' ') }}.</p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">Sign out</button></form></section>
+  <section class="card settings-section"><h2>Export your diary</h2><p>Download meals, symptoms and notes as a JSON file you can import again.</p><form action="/export" method="get" class="export-form"><div><label for="export-start">From</label><input type="date" id="export-start" name="start" value="{{ export_start }}" required></div><div><label for="export-end">To</label><input type="date" id="export-end" name="end" value="{{ today }}" required></div><button class="btn primary" type="submit">Download diary</button></form></section>
+  <section class="card settings-section"><h2>Import entries</h2><p>Choose a Food diary JSON file. Existing meals and notes stay as they are.</p><form id="import-form"><label for="import-file">Diary file</label><input type="file" id="import-file" accept="application/json,.json" required><button class="btn" type="submit">Import diary</button><p id="import-status" role="status" class="small"></p></form></section>
+  <section class="card settings-section"><h2>Session</h2><p class="muted">Dates and times use {{ timezone.replace('_', ' ') }}.</p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">Sign out</button></form></section>
 </main>
 {% endblock %}
