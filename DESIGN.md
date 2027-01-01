@@ -33,7 +33,7 @@ spacing: {gutter: "24px (14px on phones)", gap: "20px (14px on phones)"}
 - **Green:** actions, food logged, fitness, steps, Body Battery.
 - **Amber:** symptoms, including those not yet recorded; also form and stress above rest. "Not recorded" is amber, never green, so a blank never reads as "fine".
 - **Blue:** heart rate and fatigue. Heart rate zones are five steps of blue, light to dark (dark to light in dark mode).
-- **Sky:** water and speed; a route's speed is five steps of sky (`--v1` slowest to `--v5` fastest), light to dark (dark to light in dark mode). **Red:** high stress only. **Sleep:** deep and light are two blues, REM violet, awake orange.
+- **Sky:** water and speed. **Red:** high stress only, except on a route, whose speed runs from red (`--v1`, slowest) through yellow to green (`--v5`, fastest). Red and green can look alike to colour-blind readers, so the key and the readout always give the numbers. **Sleep:** deep and light are two blues, REM violet, awake orange.
 - Tiles use a tint, a border and an ink of the same colour (`--gt`, `--gb`, `--gi`, and so on for `b`, `s` and `a`). Never colour alone: every state also has text or a label.
 
 ## Layout
