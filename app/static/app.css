@@ -643,6 +643,7 @@ a.plan-row:hover{border-color:var(--mut)}
 .plan-main>.n:only-child{line-height:42px}
 .plan-main .n{font-size:15px;font-weight:600}
 .plan-row .when,.plan-now .when,.plan-week .when{color:var(--mut);font-size:13px}
+.plan-main .when{white-space:pre-line}
 .plan-sub{font-size:14px;font-weight:500}
 .plan-actual{display:flex;align-items:flex-start;gap:6px;font-size:13px;color:var(--gi);margin-top:2px}
 .plan-actual .i{margin-top:2px}
