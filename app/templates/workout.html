@@ -67,8 +67,12 @@
     </section>
     {% endif %}
     {% if w.route %}
-    <section class="card"><h2>Route</h2><p class="hint">North is up. Drawn without a map, so where you rode stays in the diary.</p>
-      <svg class="route" viewBox="{{ w.route.box }}" role="img" aria-label="The shape of the route"><path d="{{ w.route.path }}"/><circle class="route-end" cx="{{ '%.2f'|format(w.route.end[0]) }}" cy="{{ '%.2f'|format(w.route.end[1]) }}" r="2.6"/><circle class="route-start" cx="{{ '%.2f'|format(w.route.start[0]) }}" cy="{{ '%.2f'|format(w.route.start[1]) }}" r="2.6"/></svg>
+    {% set r = w.route %}{% set v = r.speed %}
+    <section class="card" {% if v %}data-route='{{ v.read|tojson }}'{% endif %}><h2>Route{% if v %} by {{ v.word }}{% endif %}</h2>
+      <p class="hint">North is up. Drawn without a map, so where you went stays in the diary.</p>
+      {% if v %}<p class="read route-read" aria-live="polite" data-readout>Tap the route to read your {{ v.word }}</p>{% endif %}
+      <svg class="route{{ ' by-speed' if v }}" viewBox="{{ r.box }}" role="img" aria-label="The shape of the route{% if v %}, coloured by {{ v.word }}{% endif %}">{% if v %}<path class="route-edge" d="{{ r.path }}"/>{% for p in v.paths %}{% if p %}<path class="v{{ loop.index }}" d="{{ p }}"/>{% endif %}{% endfor %}{% else %}<path d="{{ r.path }}"/>{% endif %}<circle class="route-end" cx="{{ '%.2f'|format(r.end[0]) }}" cy="{{ '%.2f'|format(r.end[1]) }}" r="2.6"/><circle class="route-start" cx="{{ '%.2f'|format(r.start[0]) }}" cy="{{ '%.2f'|format(r.start[1]) }}" r="2.6"/>{% if v %}<circle class="route-at" r="2.6" hidden/>{% endif %}</svg>
+      {% if v %}<div class="speed-key"><div class="between tight"><span>Slower</span><span>{{ v.unit }}</span><span>Faster</span></div><div class="speed-bar" aria-hidden="true">{% for c in v.paths %}<i class="v{{ loop.index }}"></i>{% endfor %}</div><div class="xl">{% for c in v.cuts %}<span class="align-center" data-pos="left:{{ c.left }}%">{{ c.text }}</span>{% endfor %}</div></div>{% endif %}
       <p class="keys"><span><i class="route-key start"></i>Start</span><span><i class="route-key end"></i>Finish</span></p></section>
     {% endif %}
   </div>

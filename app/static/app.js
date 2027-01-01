@@ -591,6 +591,34 @@ if (fetchBox) {
   try { tried = sessionStorage.getItem(`detail-${id}`) === "1"; sessionStorage.setItem(`detail-${id}`, "1"); } catch {}
   if ("auto" in fetchBox.dataset && !tried) load();
 }
+// A route coloured by speed: point at it, or use the arrow keys, to read the distance and speed at that place.
+document.querySelectorAll("[data-route]").forEach(section => {
+  const points = JSON.parse(section.dataset.route), svg = section.querySelector(".route"), dot = svg.querySelector(".route-at");
+  const readout = section.querySelector("[data-readout]"), resting = readout.textContent;
+  let index = null;
+  function show(i) {
+    index = i;
+    readout.textContent = points[i][2];
+    dot.setAttribute("cx", points[i][0]); dot.setAttribute("cy", points[i][1]); dot.removeAttribute("hidden");
+  }
+  function reset() { index = null; readout.textContent = resting; dot.setAttribute("hidden", ""); }
+  function read(event) {
+    const at = new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM().inverse());
+    let best = 0, least = Infinity;
+    points.forEach(([x, y], i) => { const away = (x - at.x) ** 2 + (y - at.y) ** 2; if (away < least) { least = away; best = i; } });
+    show(best);
+  }
+  svg.addEventListener("pointermove", read); svg.addEventListener("pointerdown", read);
+  svg.addEventListener("pointerleave", event => { if (event.pointerType === "mouse") reset(); });  // a tapped reading stays
+  svg.tabIndex = 0;
+  svg.addEventListener("keydown", event => {
+    const step = {ArrowLeft: -1, ArrowRight: 1, PageUp: -10, PageDown: 10}[event.key];
+    if (!step) return;
+    event.preventDefault();
+    show(index === null ? 0 : Math.min(points.length - 1, Math.max(0, index + step)));
+  });
+  svg.addEventListener("blur", reset);
+});
 // Training: swim, bike and run equipment.
 const gearSheet = $("#gear-sheet");
 if (gearSheet) {
