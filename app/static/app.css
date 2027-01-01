@@ -631,6 +631,22 @@ a.wk-row:hover{background:var(--sub)}
 .load{text-align:right;color:var(--mut);font-size:13px;white-space:nowrap}
 .load b{font-size:18px;font-weight:700;color:var(--ink);letter-spacing:-.02em}
 .more-sessions{margin-top:6px}
+.gear-groups{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gap);margin-top:10px}
+.gear-group{display:grid;gap:8px;align-content:start;min-width:0}
+.gear-group h3{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600}
+.gear-group h3 .i{color:var(--gi)}
+.gear-add{padding:0 14px 0 10px;gap:4px;font-size:13px}
+.gear-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:baseline;width:100%;min-height:62px;align-content:center;text-align:left;border-radius:var(--r2);background:var(--sub);border:1px solid var(--bd);padding:10px 14px}
+.gear-row:hover{border-color:var(--mut)}
+.gear-row .n{font-size:15px;font-weight:600;overflow-wrap:anywhere}
+.gear-row .when{grid-column:1/-1;display:block;color:var(--mut);font-size:13px;overflow-wrap:anywhere}
+.gear-fields{gap:16px}
+.gear-fields .caps{margin-bottom:6px}
+.gear-fields .hint{margin-top:6px}
+.gear-fields>.btn{align-self:flex-start;flex-shrink:0;margin-top:-6px}
+.gear-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.gear-check{display:flex;align-items:center;gap:10px;min-height:44px;font-size:15px}
+.gear-check input{width:22px;height:22px;accent-color:var(--ac);margin:0;flex-shrink:0}
 
 /* ---- one workout ------------------------------------------------------------------- */
 .workout-hero{padding:0;overflow:hidden}
@@ -710,7 +726,7 @@ a.wk-row:hover{background:var(--sub)}
 }
 @keyframes sheet-in{from{transform:translateY(12px);opacity:.7}to{transform:none;opacity:1}}
 @media (max-width:1000px){
-  .two,.wide-two,.hero-grid,.report-layout{grid-template-columns:minmax(0,1fr)}
+  .two,.wide-two,.hero-grid,.report-layout,.gear-groups{grid-template-columns:minmax(0,1fr)}
   .bar .sync-btn .i{display:none}
 }
 

@@ -5,6 +5,22 @@
 {% macro session(s) %}
 <a class="session-row" href="/training/{{ s.id }}"><span class="badge-icon">{{ icon(s.icon, 22) }}</span><b class="n">{{ s.name }}</b><span class="when">{{ s.when }}</span><span class="when">{{ s.sub }}</span><span class="load">{% if s.load is not none %}<b>{{ s.load }}</b> load{% endif %}</span>{{ icon('right', 20) }}</a>
 {% endmacro %}
+{% macro equipment_card() %}{% if gear %}
+  <section class="card" id="equipment" aria-labelledby="equipment-heading">
+    <h2 id="equipment-heading">Equipment</h2>
+    <div class="gear-groups">
+      {% for g in gear %}
+      <div class="gear-group">
+        <div class="between"><h3>{{ icon(g.key, 20) }}{{ g.label }}</h3><button class="btn gear-add" type="button" data-gear-add="{{ g.key }}" aria-label="Add {{ g.label|lower }} equipment">{{ icon('plus', 16) }}Add</button></div>
+        {% for r in g.rows %}
+        <button class="gear-row" type="button" data-gear='{{ r.item|tojson }}'><b class="n">{{ r.name }}</b>{% if r.km is not none %}<span class="load"><b>{{ r.km }}</b> km</span>{% endif %}{% if r.sub %}<span class="when">{{ r.sub }}</span>{% endif %}{% if r.note %}<span class="when">{{ r.note }}</span>{% endif %}</button>
+        {% else %}<p class="hint">Nothing added yet.</p>{% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+    <p class="hint notes">Distance adds up your Garmin workouts for that sport, treadmill and indoor rides included.</p>
+  </section>
+{% endif %}{% endmacro %}
 {% block content %}
 {% set v = view %}
 <main id="main" class="page wide training" data-sync-root data-start="{{ end - days_ago[7] }}" data-end="{{ end }}">
@@ -17,6 +33,7 @@
     <p>Your fitness, fatigue and form are worked out from the workouts your watch records.</p>
     <a class="btn primary" href="/settings#garmin">Open Settings</a>
   </section>
+  {{ equipment_card() }}
   {% else %}
   <div class="hero-grid">
     <section class="card hero" aria-labelledby="fitness-heading">
@@ -91,6 +108,8 @@
     </section>
   </div>
 
+  {{ equipment_card() }}
+
   <section class="card" aria-labelledby="sessions-heading">
     <h2 id="sessions-heading">Sessions</h2>
     {% if v.sessions %}
@@ -102,4 +121,25 @@
   </section>
   {% endif %}
 </main>
+{% if gear %}
+<dialog class="sheet" id="gear-sheet" aria-labelledby="gear-title">
+  <form id="gear-form">
+    <span class="sheet-grip" aria-hidden="true"></span>
+    <div class="sheet-head"><h2 id="gear-title">Equipment</h2><button class="icon-btn" type="button" data-close aria-label="Close">{{ icon('close') }}</button></div>
+    <div class="sheet-body gear-fields">
+      <div><label class="caps" for="gear-name">What is it?</label><input id="gear-name" name="name" maxlength="60" autocomplete="off" required></div>
+      <div class="gear-pair">
+        <div><label class="caps" for="gear-event">Last</label><select id="gear-event" name="event"><option value="bought">Bought</option><option value="serviced">Serviced</option><option value="replaced">Replaced</option></select></div>
+        <div><label class="caps" for="gear-day">On</label><input type="date" id="gear-day" name="day" max="{{ today }}"></div>
+      </div>
+      <button class="btn" id="gear-restart" type="button">{{ icon('repeat', 18) }}Start again from today</button>
+      <div><label class="caps" for="gear-km">Distance on it now (km)</label><input type="text" id="gear-km" name="km" inputmode="decimal" autocomplete="off" aria-describedby="gear-km-hint"><p class="hint" id="gear-km-hint">Leave blank to count from the date.</p></div>
+      <label class="gear-check"><input type="checkbox" name="count_workouts"><span>Add my Garmin <span id="gear-workouts">workouts</span> to the distance</span></label>
+      <div><label class="caps" for="gear-note">Note</label><input id="gear-note" name="note" maxlength="500" autocomplete="off"></div>
+      <p class="error" id="gear-error" role="alert" hidden></p>
+    </div>
+    <div class="sheet-foot"><button type="button" class="btn danger-text" id="gear-delete">Delete</button><button class="btn primary grow" type="submit">Save</button></div>
+  </form>
+</dialog>
+{% endif %}
 {% endblock %}

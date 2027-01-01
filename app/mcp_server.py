@@ -8,8 +8,8 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
-from . import diary, fitness, garmin, polar as polar_api
-from .schemas import MAX_WATER_ML, Category, MealInput, NoteInput
+from . import diary, equipment, fitness, garmin, polar as polar_api
+from .schemas import MAX_WATER_ML, Category, EquipmentInput, MealInput, NoteInput
 
 TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
@@ -31,7 +31,9 @@ def build_mcp(settings, sessions, link, polar=None):
         "get_health_timeline gives heart rate, Body Battery, stress and steps in 15-minute "
         "slots, which can be lined up with logged meal times. If a day you need is unsynced or was synced before the day ended, call "
         "sync_garmin for it first; for a recent night with no Polar sleep, call sync_polar. Report the watch's measurements as measured; don't diagnose, and don't claim a food caused a "
-        "health change. Patterns across food and health days are observations for the user to judge.")
+        "health change. Patterns across food and health days are observations for the user to judge. "
+        "Equipment (get_equipment, save_equipment) is the user's swim, bike and run gear: read it before changing an item, "
+        "and save only dates and distances the user states; put an approximate date in the note, not in day.")
     read = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
     write = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
     fetch = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True)
@@ -217,6 +219,28 @@ def build_mcp(settings, sessions, link, polar=None):
             missing = garmin.unsynced_days(db, fitness.START, min(end, today - timedelta(days=1)))
         return {"days": [{**d, "day": d["day"].isoformat()} for d in days if d["day"] >= start], "unsynced_days": missing,
                 "heart_rates": {"resting": fitness.RESTING_HR, "max": fitness.MAX_HR, "threshold": fitness.THRESHOLD_HR}}
+
+    @server.tool(annotations=read)
+    def get_equipment() -> list[dict]:
+        """List the user's swim, bike and run equipment: when each was last bought, serviced or replaced (day), and total_km,
+        the distance on it now. That's reading_km (a distance the user gave, true at reading_at) plus the Garmin workouts of
+        that sport since; without a reading it's every one from day on. workouts_since says how many were added. total_km
+        is null when there's nothing to count from."""
+        with sessions() as db:
+            return equipment.listed(db, link.today())
+
+    @server.tool(annotations=write)
+    def save_equipment(item: EquipmentInput, id: int | None = None) -> dict:
+        """Add a piece of equipment (no id, expected_version 0), or replace one's details (its id and version from get_equipment).
+
+        Use one item for each thing that wears or is serviced on its own, e.g. bike "Tyres" and bike "Service". km is the
+        distance on it right now, only if the user says so; Garmin workouts from now on are added to it. With km null the
+        distance counts from day. On an update, leave km out to keep the earlier reading, and repeat every other detail.
+        When something is serviced or replaced again, update its event and day and send km null to start from 0.
+        Set count_workouts false for gear that isn't used for every workout of its sport.
+        """
+        with sessions() as db:
+            return equipment.save(db, item, datetime.now(ZoneInfo(settings.timezone)), id)
 
     return server
 

@@ -19,7 +19,7 @@ from sqlalchemy import delete, text
 from sqlalchemy.exc import IntegrityError
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import diary, fitness, garmin, health_view, pages, preferences, training_view
+from . import diary, equipment, fitness, garmin, health_view, pages, preferences, training_view
 from . import polar as polar_api
 from .config import Settings
 from .database import make_engine, session_factory
@@ -30,7 +30,7 @@ from .mcp_server import build_mcp
 from .models import AuthRecord
 from .oauth import MCPAuthorization, OAuth
 from .push import Push
-from .schemas import (CATEGORIES, Category, GarminAccountCode, GarminAccountLogin, GarminHistory, GarminKey, GarminSync,
+from .schemas import (CATEGORIES, Category, EquipmentInput, GarminAccountCode, GarminAccountLogin, GarminHistory, GarminKey, GarminSync,
                       MealInput, NoteInput, PastBuild, PushEndpoint, PushSubscribe, Races, WaterInput)
 from .security import Security, local_next
 
@@ -280,7 +280,8 @@ def create_app(settings=None, garmin_http=None, push_http=None, polar_http=None)
             view = training_view.training(garmin.fitness_days(db, last), garmin.activities_between(db, fitness.START, last), last, today(),
                                           span if span in training_view.SPANS else 42, preferences.races(db), preferences.past_build(db),
                                           garmin.unsynced_days(db, fitness.START, min(last, today() - timedelta(days=1))))
-        return templates.TemplateResponse(request, "training.html", context(request, view=view, section="health", end=last,
+            gear = equipment.view(equipment.listed(db, today())) if last == today() else None  # it's as of now, so not on past days
+        return templates.TemplateResponse(request, "training.html", context(request, view=view, gear=gear, section="health", end=last,
             spans=training_view.SPANS, **watches()))
 
     @app.get("/training/{activity_id}")
@@ -386,6 +387,29 @@ def create_app(settings=None, garmin_http=None, push_http=None, polar_http=None)
     def remove_past_build():
         with sessions() as db:
             preferences.remove(db, "past_build")
+        return Response(status_code=204)
+
+    def save_equipment(body, item_id=None):
+        with sessions() as db:
+            try:
+                return equipment.save(db, body, now_local(), item_id)
+            except diary.ConflictError:
+                raise
+            except ValueError as error:
+                raise HTTPException(400, str(error)) from error
+
+    @app.post("/api/equipment", dependencies=[Depends(security.check_write)])
+    def add_equipment(body: EquipmentInput):
+        return save_equipment(body)
+
+    @app.put("/api/equipment/{item_id}", dependencies=[Depends(security.check_write)])
+    def put_equipment(item_id: int, body: EquipmentInput):
+        return save_equipment(body, item_id)
+
+    @app.delete("/api/equipment/{item_id}", dependencies=[Depends(security.check_write)])
+    def remove_equipment(item_id: int, version: int):
+        with sessions() as db:
+            equipment.remove(db, item_id, version)
         return Response(status_code=204)
 
     @app.post("/api/garmin/history", dependencies=[Depends(security.check_write)])
