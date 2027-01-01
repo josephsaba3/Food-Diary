@@ -143,3 +143,16 @@ class PastBuild(BaseModel):
         if len({days for days, _ in value}) != len(value):
             raise ValueError("Give each day before the race once.")
         return sorted(value, key=lambda p: -p[0])
+
+
+class EquipmentInput(BaseModel):
+    """One item of equipment. day is when the event last happened; leave it null if it isn't known exactly."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    sport: Literal["swim", "bike", "run"]
+    name: str = Field(min_length=1, max_length=60)
+    event: Literal["bought", "serviced", "replaced"] = "bought"
+    day: date | None = None
+    km: float | None = Field(default=None, ge=0, le=200_000, allow_inf_nan=False)
+    count_workouts: bool = True
+    note: str = Field(default="", max_length=500)
+    expected_version: int = Field(ge=0)

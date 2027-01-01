@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 
-from sqlalchemy import BigInteger, Date, DateTime, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .database import Base
@@ -163,4 +163,21 @@ class Preference(Base):
     __tablename__ = "preferences"
     name: Mapped[str] = mapped_column(String(40), primary_key=True)
     value: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Equipment(Base):
+    """A piece of swim, bike or run equipment, or a service, and what the owner said about it (see equipment.py)."""
+    __tablename__ = "equipment"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sport: Mapped[str] = mapped_column(String(8))
+    name: Mapped[str] = mapped_column(String(60))
+    event: Mapped[str] = mapped_column(String(16))
+    day: Mapped[date | None] = mapped_column(Date)
+    # A distance the owner gave, and the local time it was true (YYYY-MM-DDTHH:MM, like a workout's start).
+    km: Mapped[float | None] = mapped_column(Float)
+    km_at: Mapped[str | None] = mapped_column(String(16))
+    count_workouts: Mapped[bool] = mapped_column(Boolean, default=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

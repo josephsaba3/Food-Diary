@@ -166,6 +166,35 @@ def run():
             expect(readout).to_contain_text("bpm")
             page.goto(origin + "/training")
             expect(page.locator("#trend [data-readout]")).to_contain_text("fitness")
+            # Equipment: a distance is kept when it's left as shown, and starting again counts from today.
+            page.get_by_role("button", name="Add run equipment").click()
+            page.get_by_label("What is it?").fill("Runners")
+            page.get_by_label("Distance on it now (km)").fill("185")
+            page.get_by_role("button", name="Save", exact=True).click()
+            row = page.locator("[data-gear]")
+            expect(row).to_contain_text("185 km")
+            page.wait_for_load_state("load")
+            row.click()
+            expect(page.get_by_label("Distance on it now (km)")).to_have_value("185")
+            page.get_by_label("Note").fill("Blue pair")
+            sent = []
+            page.on("request", lambda request: sent.append(request.post_data_json) if "/api/equipment" in request.url else None)
+            page.get_by_role("button", name="Save", exact=True).click()
+            expect(row).to_contain_text("Blue pair")
+            assert "km" not in sent[0] and "185 km" in row.inner_text()
+            page.wait_for_load_state("load")
+            row.click()
+            page.get_by_role("button", name="Start again from today").click()
+            page.get_by_role("button", name="Save", exact=True).click()
+            expect(row).to_contain_text("0 km")
+            page.wait_for_load_state("load")
+            for width in (320, 390, 760, 1024, 1440):
+                page.set_viewport_size({"width": width, "height": 900})
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"equipment overflow at {width}"
+            row.click()
+            page.get_by_role("button", name="Delete", exact=True).click()
+            expect(row).to_have_count(0)
+            page.wait_for_load_state("load")
             # Light and dark: the button switches, the choice lasts, and paper stays white.
             assert page.evaluate("document.documentElement.dataset.theme") == "light"
             page.locator("[data-theme-toggle]").first.click()
@@ -195,7 +224,7 @@ def run():
             browser.close()
         server.should_exit = True
         thread.join(timeout=5)
-        print("Browser checks passed: copy from yesterday (food only), log sheet save/reload, symptom shortcuts, failed-save recovery, note conflicts, settings and logout. The ride's chart reads out, and light and dark switch while printing stays white. No overflow on Today, Week, Report, Training, a ride or Health at 320/390/760/1024/1440px; no JS errors.")
+        print("Browser checks passed: copy from yesterday (food only), log sheet save/reload, symptom shortcuts, failed-save recovery, note conflicts, settings and logout. Equipment adds, edits, restarts and deletes. The ride's chart reads out, and light and dark switch while printing stays white. No overflow on Today, Week, Report, Training, a ride or Health at 320/390/760/1024/1440px; no JS errors.")
 
 
 if __name__ == "__main__":

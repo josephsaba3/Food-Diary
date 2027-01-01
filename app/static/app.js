@@ -591,6 +591,53 @@ if (fetchBox) {
   try { tried = sessionStorage.getItem(`detail-${id}`) === "1"; sessionStorage.setItem(`detail-${id}`, "1"); } catch {}
   if ("auto" in fetchBox.dataset && !tried) load();
 }
+// Training: swim, bike and run equipment.
+const gearSheet = $("#gear-sheet");
+if (gearSheet) {
+  const form = $("#gear-form"), fields = form.elements;
+  const SPORTS = {swim: ["swim", "swims"], bike: ["bike", "rides"], run: ["run", "runs"]};
+  let item = null, sport = "swim", original = "", shownKm = "";
+  const current = () => JSON.stringify([fields.name.value, fields.event.value, fields.day.value, fields.km.value, fields.count_workouts.checked, fields.note.value]);
+  const open = sheetControls(gearSheet, () => current() !== original);
+  function edit(found, kind) {
+    item = found; sport = kind;
+    $("#gear-title").textContent = item ? item.name : `Add ${SPORTS[sport][0]} equipment`;
+    $("#gear-workouts").textContent = SPORTS[sport][1];
+    // A distance you gave shows as it stands now; one counted from the date stays blank.
+    shownKm = item && item.reading_km !== null ? String(item.total_km) : "";
+    fields.name.value = item?.name ?? ""; fields.event.value = item?.event ?? "bought"; fields.day.value = item?.day ?? "";
+    fields.km.value = shownKm; fields.count_workouts.checked = item?.count_workouts ?? true; fields.note.value = item?.note ?? "";
+    $("#gear-delete").hidden = $("#gear-restart").hidden = !item;
+    $("#gear-error").hidden = true;
+    original = current();
+    open();
+    if (!item) fields.name.focus();
+  }
+  document.querySelectorAll("[data-gear-add]").forEach(b => b.addEventListener("click", () => edit(null, b.dataset.gearAdd)));
+  document.querySelectorAll("[data-gear]").forEach(b => b.addEventListener("click", () => { const found = JSON.parse(b.dataset.gear); edit(found, found.sport); }));
+  $("#gear-restart").addEventListener("click", () => { fields.day.value = fields.day.max; fields.km.value = ""; });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = event.submitter ?? form.querySelector("[type=submit]");
+    const typed = fields.km.value.trim(), km = typed === "" ? null : Number(typed.replace(",", "."));
+    $("#gear-error").hidden = true;
+    if (Number.isNaN(km)) { showError("#gear-error", new Error("Give the distance as a number of kilometres.")); return; }
+    const body = {sport, name: fields.name.value, event: fields.event.value, day: fields.day.value || null,
+                  count_workouts: fields.count_workouts.checked, note: fields.note.value, expected_version: item?.version ?? 0};
+    if (!item || typed !== shownKm) body.km = km;  // left as shown: keep the reading and what's been added since
+    button.disabled = true;
+    try {
+      await api("/api/equipment" + (item ? `/${item.id}` : ""), {method: item ? "PUT" : "POST", body: JSON.stringify(body)});
+      reloadWith("Equipment saved");
+    } catch (error) { showError("#gear-error", error); button.disabled = false; }
+  });
+  $("#gear-delete").addEventListener("click", async event => {
+    if (!confirm(`Delete ${item.name}?`)) return;
+    event.target.disabled = true;
+    try { await api(`/api/equipment/${item.id}?version=${item.version}`, {method: "DELETE"}); reloadWith("Equipment deleted"); }
+    catch (error) { showError("#gear-error", error); event.target.disabled = false; }
+  });
+}
 // Settings: races to count down to, and an earlier build to compare with.
 $("#races-form")?.addEventListener("submit", async event => {
   event.preventDefault();
