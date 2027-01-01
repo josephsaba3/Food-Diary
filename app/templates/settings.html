@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Settings · Food diary{% endblock %}
+{% block title %}Settings · Fuel &amp; Form{% endblock %}
 {% block content %}
 <main id="main" class="page settings-page">
   <header class="page-head"><div><p class="eyebrow">Your diary, connected</p><h1>Settings</h1></div></header>
@@ -125,7 +125,7 @@
     {% else %}<p class="small muted">Stress checks are turned off on the server (<code>STRESS_CHECK_MINUTES=0</code>).</p>{% endif %}
   </section>
   <section class="card settings-section"><h2>Export your diary</h2><p>Download meals, symptoms and notes as a JSON file you can import again.</p><form action="/export" method="get" class="export-form"><div><label for="export-start">From</label><input type="date" id="export-start" name="start" value="{{ export_start }}" required></div><div><label for="export-end">To</label><input type="date" id="export-end" name="end" value="{{ today }}" required></div><button class="btn primary" type="submit">Download diary</button></form></section>
-  <section class="card settings-section"><h2>Import entries</h2><p>Choose a Food diary JSON file. Existing meals and notes stay as they are.</p><form id="import-form"><label for="import-file">Diary file</label><input type="file" id="import-file" accept="application/json,.json" required><button class="btn" type="submit">Import diary</button><p id="import-status" role="status" class="small"></p></form></section>
+  <section class="card settings-section"><h2>Import entries</h2><p>Choose a Fuel &amp; Form JSON file. Existing meals and notes stay as they are.</p><form id="import-form"><label for="import-file">Diary file</label><input type="file" id="import-file" accept="application/json,.json" required><button class="btn" type="submit">Import diary</button><p id="import-status" role="status" class="small"></p></form></section>
   <section class="card settings-section"><h2>Session</h2><p class="muted">Dates and times use {{ timezone.replace('_', ' ') }}.</p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit">Sign out</button></form></section>
 </main>
 {% endblock %}

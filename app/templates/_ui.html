@@ -11,7 +11,7 @@
 {% endmacro %}
 
 {% macro health_tabs(current) %}
-<nav class="seg" aria-label="Health view"><a href="/training" {% if current == 'training' %}aria-current="page"{% endif %}>Training</a><a href="/health" {% if current == 'body' %}aria-current="page"{% endif %}>Body</a></nav>
+<nav class="seg" aria-label="Vitals view"><a href="/training" {% if current == 'training' %}aria-current="page"{% endif %}>Training</a><a href="/health" {% if current == 'body' %}aria-current="page"{% endif %}>Body</a></nav>
 {% endmacro %}
 
 {# A ring filled to pct, with the caller's content in the middle. pathLength makes the dash a percentage. #}

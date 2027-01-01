@@ -1,5 +1,5 @@
 ---
-name: Food diary
+name: Fuel & Form
 description: A calm, phone-first diary of meals, symptoms, training and watch data, in light and dark, built for sharing with a dietitian.
 colors:
   light: {base: "#F3F5F9", card: "#FFFFFF", sub: "#F6F8FB", ink: "#0F172A", muted: "#5A687C", border: "#E9EDF2", action: "#0B7D58", primary: "#0F172A", green: "#0D9468", blue: "#2563EB", sky: "#0284C7", amber: "#F59E0B", high-stress: "#E11D48"}
@@ -14,7 +14,7 @@ rounded: {card: "24px (22px on phones)", tile: "18px", control: "14px", pill: "9
 spacing: {gutter: "24px (14px on phones)", gap: "20px (14px on phones)"}
 ---
 
-# Design System: Food diary
+# Design System: Fuel & Form
 
 **North star: "a calm notebook that's honest about gaps."** Soft rounded cards on a quiet page, one green for actions, and tints instead of blocks of colour. The source of truth is `app/static/app.css` and `app/templates/`; shared pieces (rings, tiles, chart parts, the sync button) are macros in `app/templates/_ui.html`.
 
@@ -38,7 +38,7 @@ spacing: {gutter: "24px (14px on phones)", gap: "20px (14px on phones)"}
 
 ## Layout
 
-- **From 821px:** a floating bar with the brand, Day / Health / Report / Settings, sync, the theme button and **Log meal**. Pages are up to 1256px wide (Settings and Week 760px), with a 340px side column from 1001px.
+- **From 821px:** a floating bar with the brand, Day / Vitals / Report / Settings, sync, the theme button and **Log meal**. Pages are up to 1256px wide (Settings and Week 760px), with a 340px side column from 1001px.
 - **Phones:** the bar loses its frame, and a dock at the bottom holds the four sections around a round **+**. Pages leave 96px plus the safe area for it. Check 320px and 390px.
 - **Sheets:** the log sheet, notes and Body's day popup are native dialogs that rise from the bottom on phones and centre at up to 560px on wider screens.
 

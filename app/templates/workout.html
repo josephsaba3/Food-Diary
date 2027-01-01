@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_ui.html" import sync_button, sync_messages, stat, gridlines, xaxis, facts %}
-{% block title %}{{ w.name if w else 'Workout' }} · Food diary{% endblock %}
+{% block title %}{{ w.name if w else 'Workout' }} · Fuel &amp; Form{% endblock %}
 {% block sync %}{{ sync_button(garmin, polar, limited) }}{% endblock %}
 {% block content %}
 {% if not w %}

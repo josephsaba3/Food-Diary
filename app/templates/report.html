@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{# Keeps the old app name on purpose: browsers use this title as the saved PDF's file name. #}
 {% block title %}Report · Food diary{% endblock %}
 {% block styles %}{# The printed report has its own frozen stylesheet, so restyling the app can't change the PDF. #}
   <link rel="stylesheet" media="screen" href="{{ asset['app.css'] }}">

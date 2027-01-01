@@ -1,7 +1,7 @@
 // Network only: diary pages hold health details, so nothing is cached on the device.
-const offline = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Offline · Food diary</title>
+const offline = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Offline · Fuel &amp; Form</title>
 <body style="margin:0;font-family:sans-serif;background:#fafbf9;color:#232a26;display:grid;place-items:center;min-height:100vh;text-align:center;padding:24px">
-<div><h1 style="font-size:24px">You're offline</h1><p>Connect to the internet to open your food diary.</p></div></body>`;
+<div><h1 style="font-size:24px">You're offline</h1><p>Connect to the internet to open Fuel &amp; Form.</p></div></body>`;
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", event => {
@@ -14,7 +14,7 @@ self.addEventListener("fetch", event => {
 self.addEventListener("push", event => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch {}
-  event.waitUntil(self.registration.showNotification(data.title || "Food diary", {
+  event.waitUntil(self.registration.showNotification(data.title || "Fuel & Form", {
     body: data.body || "", tag: data.tag, renotify: Boolean(data.tag), icon: "/static/icon-192.png", badge: "/static/badge-96.png", data: {url: data.url || "/"},
   }));
 });

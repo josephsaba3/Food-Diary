@@ -855,8 +855,8 @@ if ($("[data-sync-root]") && $("[data-health-sync][data-garmin='1']")) {
   const status = $("#push-status");
   if (!("serviceWorker" in navigator && "PushManager" in window && "Notification" in window)) {
     const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
-    status.textContent = ios ? "On iPhone, add the diary to your Home Screen (Share → Add to Home Screen), open it from there, then turn alerts on here."
-                             : "This browser can’t show notifications from the diary.";
+    status.textContent = ios ? "On iPhone, add Fuel & Form to your Home Screen (Share → Add to Home Screen), open it from there, then turn alerts on here."
+                             : "This browser can’t show notifications from Fuel & Form.";
     return;
   }
   const device = /Android/.test(navigator.userAgent) ? "Android phone" : /iPhone|iPad/.test(navigator.userAgent) ? "iPhone" : "Browser";
@@ -868,7 +868,7 @@ if ($("[data-sync-root]") && $("[data-health-sync][data-garmin='1']")) {
   const show = message => {
     $("#push-on").hidden = !!sub; $("#push-test").hidden = $("#push-off").hidden = !sub;
     status.textContent = message ?? (sub ? "Alerts are on for this phone."
-      : Notification.permission === "denied" ? "Notifications are blocked for the diary. Allow them in your phone’s settings for this app, then try again." : "");
+      : Notification.permission === "denied" ? "Notifications are blocked for Fuel & Form. Allow them in your phone’s settings for this app, then try again." : "");
   };
   box.hidden = false;
   if (sub) save(sub).catch(() => {});  // keep the diary's copy current
