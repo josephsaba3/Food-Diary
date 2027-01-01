@@ -696,6 +696,24 @@ $("#past-build-remove")?.addEventListener("click", async event => {
   try { await api("/api/training/past-build", {method: "DELETE"}); reloadWith("Past build removed"); }
   catch (error) { $("#past-build-status").textContent = error.message; event.target.disabled = false; }
 });
+$("#plan-form")?.addEventListener("submit", async event => {
+  event.preventDefault();
+  const file = $("#plan-file").files[0], button = event.submitter;
+  if (!file) return;
+  button.disabled = true;
+  try {
+    let body;
+    try { body = JSON.parse(await file.text()); } catch { throw new Error("That isn’t a training plan file."); }
+    await api("/api/training/plan", {method: "POST", body: JSON.stringify(body)});
+    reloadWith("Training plan imported");
+  } catch (error) { $("#plan-status").textContent = error.message; button.disabled = false; }
+});
+$("#plan-remove")?.addEventListener("click", async event => {
+  if (!confirm("Remove the whole training plan? Your workouts stay.")) return;
+  event.target.disabled = true;
+  try { await api("/api/training/plan", {method: "DELETE"}); reloadWith("Training plan removed"); }
+  catch (error) { $("#plan-status").textContent = error.message; event.target.disabled = false; }
+});
 const health = $(".health-layout-root");
 if (health && $("#health-data")) {
   const days = JSON.parse($("#health-data").textContent);

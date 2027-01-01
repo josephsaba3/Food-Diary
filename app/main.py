@@ -19,7 +19,7 @@ from sqlalchemy import delete, text
 from sqlalchemy.exc import IntegrityError
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import diary, equipment, fitness, garmin, health_view, pages, preferences, training_view
+from . import diary, equipment, fitness, garmin, health_view, pages, plan, preferences, training_view
 from . import polar as polar_api
 from .config import Settings
 from .database import make_engine, session_factory
@@ -31,7 +31,7 @@ from .models import AuthRecord
 from .oauth import MCPAuthorization, OAuth
 from .push import Push
 from .schemas import (CATEGORIES, Category, EquipmentInput, GarminAccountCode, GarminAccountLogin, GarminHistory, GarminKey, GarminSync,
-                      MealInput, NoteInput, PastBuild, PushEndpoint, PushSubscribe, Races, WaterInput)
+                      MealInput, NoteInput, PastBuild, PlanFile, PushEndpoint, PushSubscribe, Races, WaterInput)
 from .security import Security, local_next
 
 ROOT = Path(__file__).parent
@@ -227,7 +227,8 @@ def create_app(settings=None, garmin_http=None, push_http=None, polar_http=None)
             sheet = {"day": day.isoformat(), "today": today().isoformat(), "now": now_local().strftime("%H:%M"),
                      "slots": CATEGORIES, "meals": data["meals"], "note": data["note"],
                      "suggestions": pages.suggestions(db, day, today()), "copies": pages.copy_choices(db, day)}
-        return templates.TemplateResponse(request, "today.html", context(request, data=data, day=day, view=view, sheet=sheet,
+            planned = [plan.row(s, today()) for s in plan.listed(db, today(), day, day)]
+        return templates.TemplateResponse(request, "today.html", context(request, data=data, day=day, view=view, sheet=sheet, planned=planned,
             section="today", title=pages.day_label(day, today()) if day >= today() - timedelta(days=1) else f"{day:%A}",
             date_label=pages.long_date(day), **watches()))
 
@@ -282,7 +283,8 @@ def create_app(settings=None, garmin_http=None, push_http=None, polar_http=None)
                                           span if span in training_view.SPANS else 42, preferences.races(db), preferences.past_build(db),
                                           garmin.unsynced_days(db, fitness.START, min(last, today() - timedelta(days=1))))
             gear = equipment.view(equipment.listed(db, today())) if last == today() else None  # it's as of now, so not on past days
-        return templates.TemplateResponse(request, "training.html", context(request, view=view, gear=gear, section="health", end=last,
+            ahead = plan.view(plan.listed(db, today()), today()) if last == today() else None
+        return templates.TemplateResponse(request, "training.html", context(request, view=view, gear=gear, plan=ahead, section="health", end=last,
             spans=training_view.SPANS, **watches()))
 
     @app.get("/training/{activity_id}")
@@ -314,9 +316,9 @@ def create_app(settings=None, garmin_http=None, push_http=None, polar_http=None)
         if redirect := require_page(request):
             return redirect
         with sessions() as db:
-            races, past = preferences.races(db), preferences.past_build(db)
+            races, past, planned = preferences.races(db), preferences.past_build(db), plan.span(db)
         return templates.TemplateResponse(request, "settings.html", context(request, mcp_url=oauth.resource,
-            export_start=today() - timedelta(days=30), alerts=push.status(), section="settings", races=races, past=past,
+            export_start=today() - timedelta(days=30), alerts=push.status(), section="settings", races=races, past=past, planned=planned,
             polar_flash=request.session.pop("polar_flash", None), **watches()))
 
     @app.get("/api/days/{day}", dependencies=[Depends(security.require_user)])
@@ -388,6 +390,17 @@ def create_app(settings=None, garmin_http=None, push_http=None, polar_http=None)
     def remove_past_build():
         with sessions() as db:
             preferences.remove(db, "past_build")
+        return Response(status_code=204)
+
+    @app.post("/api/training/plan", dependencies=[Depends(security.check_write)])
+    def load_plan(body: PlanFile):
+        with sessions() as db:
+            return {"saved": len(plan.load_file(db, body.sessions))}
+
+    @app.delete("/api/training/plan", dependencies=[Depends(security.check_write)])
+    def remove_plan():
+        with sessions() as db:
+            plan.remove_all(db)
         return Response(status_code=204)
 
     def save_equipment(body, item_id=None):

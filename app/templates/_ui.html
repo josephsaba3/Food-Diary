@@ -31,3 +31,9 @@
 {% macro bars(rows) %}<div class="eaten">{% for r in rows %}<div class="eaten-row"><span>{{ r.name }}</span><b>{{ r.value }}</b><span class="bar-track" aria-hidden="true"><i data-pos="width:{{ '%.1f'|format(r.width) }}%"></i></span></div>{% endfor %}</div>{% endmacro %}
 
 {% macro facts(rows) %}<table class="t facts"><tbody>{% for r in rows %}<tr><th scope="row">{{ r.label }}</th><td>{{ r.value }}{% if r.sub %}<span class="sub">{{ r.sub }}</span>{% endif %}</td></tr>{% endfor %}</tbody></table>{% endmacro %}
+
+{# A planned session, linked to the workout that matched it. dated: say which day it's for. #}
+{% macro planned_row(p, dated=False) %}
+{% if p.rest %}<div class="plan-row rest"><span class="badge-icon">{{ icon(p.icon, 20) }}</span><div class="plan-main">{% if dated %}<span class="when">{{ p.day }}</span>{% endif %}<b class="n">{{ p.title }}</b>{% if p.detail %}<span class="when">{{ p.detail }}</span>{% endif %}</div></div>
+{% else %}{% if p.link %}<a href="/training/{{ p.link }}" class="plan-row {{ p.status }}">{% else %}<div class="plan-row {{ p.status }}">{% endif %}<span class="badge-icon">{{ icon(p.icon, 22) }}</span><div class="plan-main">{% if p.label %}<span class="plan-status">{% if p.status == 'done' %}{{ icon('check', 16) }}{% endif %}{{ p.label }}</span>{% endif %}{% if dated or p.tag %}<span class="when">{{ p.day if dated }}{% if p.tag %}<em class="plan-tag">{{ p.tag }}</em>{% endif %}</span>{% endif %}<b class="n">{{ p.title }}</b>{% if p.planned %}<span class="plan-sub">{{ p.planned }}</span>{% endif %}{% if p.detail %}<span class="when">{{ p.detail }}</span>{% endif %}{% if p.actual %}<span class="plan-actual">{{ icon('pulse', 16) }}<span><b>Actual:</b> {{ p.actual }}</span></span>{% endif %}</div>{% if p.link %}</a>{% else %}</div>{% endif %}{% endif %}
+{% endmacro %}

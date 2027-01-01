@@ -8,8 +8,8 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
-from . import diary, equipment, fitness, garmin, polar as polar_api
-from .schemas import MAX_WATER_ML, Category, EquipmentInput, MealInput, NoteInput
+from . import diary, equipment, fitness, garmin, plan, polar as polar_api
+from .schemas import MAX_WATER_ML, Category, EquipmentInput, MealInput, NoteInput, PlannedSessionInput
 
 TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
@@ -33,7 +33,9 @@ def build_mcp(settings, sessions, link, polar=None):
         "sync_garmin for it first; for a recent night with no Polar sleep, call sync_polar. Report the watch's measurements as measured; don't diagnose, and don't claim a food caused a "
         "health change. Patterns across food and health days are observations for the user to judge. "
         "Equipment (get_equipment, save_equipment) is the user's swim, bike and run gear: read it before changing an item, "
-        "and save only dates and distances the user states; put an approximate date in the note, not in day.")
+        "and save only dates and distances the user states; put an approximate date in the note, not in day. "
+        "The training plan (get_training_plan, save_training_sessions) is what the user intends to do, shown on Day and "
+        "Training; read it before changing it, and change it only as the user agrees.")
     read = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
     write = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
     fetch = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True)
@@ -241,6 +243,39 @@ def build_mcp(settings, sessions, link, polar=None):
         """
         with sessions() as db:
             return equipment.save(db, item, datetime.now(ZoneInfo(settings.timezone)), id)
+
+    @server.tool(annotations=read)
+    def get_training_plan(start: date | None = None, end: date | None = None) -> dict:
+        """Read the user's training plan between two dates (default: this Monday to Sunday), planned next to actual.
+
+        Each session has day, sport, title, minutes, target (e.g. a heart rate), detail, test, mark, version and status: done,
+        partly_done (the workout was under half the planned minutes), skipped (the user said so), not_recorded (the day has passed
+        with no matching Garmin workout), to_do (today) or planned (ahead); rest days have none. workout is the Garmin workout
+        that matched: same sport, same day first, otherwise another day that Monday to Sunday week. Call sync_garmin first if
+        recent workouts may be missing. plan_start and plan_end are the whole plan's dates."""
+        today = link.today()
+        start = start or plan.monday(today)
+        end = end or plan.monday(start) + timedelta(days=6)
+        if end < start or (end - start).days > 366:
+            raise ValueError("Choose up to 367 days, with the end on or after the start.")
+        with sessions() as db:
+            whole = plan.span(db)
+            return {"plan_start": whole["first"].isoformat() if whole else None, "plan_end": whole["last"].isoformat() if whole else None,
+                    "sessions": plan.listed(db, today, start, end)}
+
+    @server.tool(annotations=write)
+    def save_training_sessions(items: list[PlannedSessionInput]) -> list[dict]:
+        """Add sessions to the training plan or change ones in it, up to 150 at once; if any can't be saved, none are.
+
+        To add: day, sport and title (no id), plus minutes, target ("Under 150 bpm") and detail (the sets, in a sentence or two).
+        Use one session per sport, so a ride with a run after it is two. sport rest is a rest day. A race is sport race, and test
+        marks a fitness test. To change one: its id and version (as expected_version) from get_training_plan, and only the fields
+        that change, e.g. a new day to move it. Set mark to skipped for a session the user is dropping, done for one they did
+        without the watch, or null to go back to the watch's record. Returns each saved session's id and version."""
+        if not 1 <= len(items) <= 150:
+            raise ValueError("Save between 1 and 150 sessions at once.")
+        with sessions() as db:
+            return plan.save(db, items)
 
     return server
 
