@@ -156,3 +156,45 @@ class EquipmentInput(BaseModel):
     count_workouts: bool = True
     note: str = Field(default="", max_length=500)
     expected_version: int = Field(ge=0)
+
+
+class PlannedSessionInput(BaseModel):
+    """One session of the training plan. To add one, give day, sport and title. To change one, give its id and
+    expected_version with only what changes: anything left out is kept."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    id: int | None = None
+    expected_version: int = Field(default=0, ge=0)
+    day: date | None = None
+    sport: Literal["swim", "bike", "run", "strength", "race", "rest"] | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=100)
+    minutes: int | None = Field(default=None, ge=1, le=1440)
+    target: str | None = Field(default=None, max_length=80)
+    detail: str | None = Field(default=None, max_length=1000)
+    test: bool | None = None
+    mark: Literal["done", "skipped"] | None = None
+
+    @model_validator(mode="after")
+    def enough_to_add(self):
+        if self.id is None and not (self.day and self.sport and self.title):
+            raise ValueError("A new session needs a day, a sport and a title.")
+        if self.id is None and self.expected_version:
+            raise ValueError("A new session has expected_version 0. To change one, give its id.")
+        return self
+
+    def changes(self):
+        """What to store. Null clears minutes and mark; for the rest it means the same as leaving it out."""
+        given = self.model_dump(include=self.model_fields_set - {"id", "expected_version"})
+        return {k: v for k, v in given.items() if v is not None or k in ("minutes", "mark")}
+
+
+class PlanFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    format: Literal["training-plan-v1"]
+    sessions: list[PlannedSessionInput] = Field(min_length=1, max_length=400)
+
+    @field_validator("sessions")
+    @classmethod
+    def all_new(cls, value):
+        if any(s.id is not None for s in value):
+            raise ValueError("Sessions in a plan file have no id.")
+        return value

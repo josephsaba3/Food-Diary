@@ -106,6 +106,12 @@
     <h3>A past build to compare with</h3>
     {% if past %}<p class="small">Comparing with {{ past.name }}, {{ past.date.day }} {{ past.date.strftime('%B %Y') }}.</p>{% else %}<p class="small muted">Import your fitness before an earlier race, and Training draws this build against it. Claude can make the file for you.</p>{% endif %}
     <form id="past-build-form" class="stack-form"><label for="past-build-file">Past build file</label><input type="file" id="past-build-file" accept="application/json,.json" required><div class="actions"><button class="btn" type="submit">{{ 'Replace' if past else 'Import' }} build</button>{% if past %}<button class="btn" id="past-build-remove" type="button">Remove it</button>{% endif %}</div><p id="past-build-status" role="status" class="small"></p></form>
+    <h3>Training plan</h3>
+    {% if planned %}<p class="small">{{ planned.count }} sessions, {{ planned.first.day }} {{ planned.first.strftime('%B %Y') }} to {{ planned.last.day }} {{ planned.last.strftime('%B %Y') }}. Ask Claude to move or change one.</p>
+    <div class="actions"><button class="btn" id="plan-remove" type="button">Remove the plan</button></div>
+    {% else %}<p class="small muted">Your sessions show on Day and Training, and your Garmin workouts tick them off. Claude can add a plan for you, or make a file to import here.</p>
+    <form id="plan-form" class="stack-form"><label for="plan-file">Training plan file</label><input type="file" id="plan-file" accept="application/json,.json" required><div class="actions"><button class="btn" type="submit">Import plan</button></div></form>{% endif %}
+    <p id="plan-status" role="status" class="small"></p>
   </section>
   <section class="card settings-section" id="alerts"><h2>Stress alerts</h2>
     <p>Get a notification on this phone when your watch reads high stress ({{ alerts.level }}+) for {{ alerts.minutes }} minutes or more, so you can step in before it builds.</p>

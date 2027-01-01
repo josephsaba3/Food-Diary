@@ -181,3 +181,20 @@ class Equipment(Base):
     note: Mapped[str] = mapped_column(Text, default="")
     version: Mapped[int] = mapped_column(Integer, default=1)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PlannedSession(Base):
+    """One session of the training plan. Whether it was done is worked out from the workouts when it's read (see plan.py)."""
+    __tablename__ = "planned_sessions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    sport: Mapped[str] = mapped_column(String(12))
+    title: Mapped[str] = mapped_column(String(100))
+    minutes: Mapped[int | None] = mapped_column(Integer)
+    target: Mapped[str] = mapped_column(String(80), default="")
+    detail: Mapped[str] = mapped_column(Text, default="")
+    test: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The owner's own word, for what the watch can't show: "done" (without the watch) or "skipped".
+    mark: Mapped[str | None] = mapped_column(String(8))
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

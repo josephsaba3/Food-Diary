@@ -1,7 +1,7 @@
 {# Line icons, 24px grid, drawn with currentColor. #}
 {% macro icon(name, size=22) -%}
 <svg class="i" width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-{%- if name == 'today' %}<rect x="4" y="3.5" width="16" height="17" rx="3"/><path d="M8 9h8M8 13h5"/>
+{%- if name == 'flag' %}<path d="M5 21V4"/><path d="M5 4.5c4-2 7 2 14 0v9c-7 2-10-2-14 0"/>{% elif name == 'today' %}<rect x="4" y="3.5" width="16" height="17" rx="3"/><path d="M8 9h8M8 13h5"/>
 {%- elif name == 'week' %}<path d="M4 6h16M4 12h16M4 18h10"/>
 {%- elif name == 'plus' %}<path d="M12 5v14M5 12h14"/>
 {%- elif name == 'health' %}<path d="M3 12h4l2-5 4 10 2-5h6"/>

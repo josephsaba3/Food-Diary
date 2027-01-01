@@ -3,7 +3,7 @@
 {% block sync %}{% from "_ui.html" import sync_button %}{{ sync_button(garmin, polar, limited) }}{% endblock %}
 {% block content %}
 {% set v = view %}
-{% from "_ui.html" import ring, sync_messages, bars, stat %}
+{% from "_ui.html" import ring, sync_messages, bars, stat, planned_row %}
 {% macro water(item) %}
 <div class="water-row" data-water="{{ item.key }}" data-ml="{{ item.water }}">
   <span class="water-amount{{ ' has-water' if item.water else '' }}">{{ icon('drop', 16) }}<span>{{ water_label(item.water) if item.water else 'Water' }}</span></span>
@@ -36,6 +36,12 @@
       {% else %}<a class="tile b with-ring" href="{{ '/health' if garmin_connected else '/settings#garmin' }}">{% call ring(0, 'b') %}{{ icon('pulse', 20) }}{% endcall %}<div><span class="tile-label">Steps</span><span class="tile-value text">{{ 'Not synced' if garmin_connected else 'Link Garmin' }}</span></div></a>{% endif %}
       <div class="tile {{ 'a' if v.symptoms.tone == 'amber' else 'g' }} with-ring">{% call ring(v.recorded / v.count * 100 if v.count else 0, 'a' if v.symptoms.tone == 'amber' else 'g') %}{% if v.count and v.recorded == v.count %}{{ icon('check', 20) }}{% else %}<small>{{ v.recorded }}/{{ v.count }}</small>{% endif %}{% endcall %}<div><span class="tile-label">Symptoms</span><span class="tile-value text">{{ v.symptoms.value }}</span>{% if v.count %}<span class="tile-sub">{{ v.recorded }} of {{ v.count }} checked</span>{% endif %}</div></div>
     </div>
+    {% if planned %}
+    <section class="plan-day" aria-labelledby="planned-heading">
+      <div class="section-title"><h2 id="planned-heading">Planned training</h2><a class="link-btn" href="/training#plan">Plan{{ icon('right', 18) }}</a></div>
+      <div class="plan-list">{% for p in planned %}{{ planned_row(p) }}{% endfor %}</div>
+    </section>
+    {% endif %}
   </section>
 
   <div class="two">

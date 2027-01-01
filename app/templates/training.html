@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_ui.html" import sync_button, sync_messages, health_tabs, stat, gridlines, xaxis, bars %}
+{% from "_ui.html" import sync_button, sync_messages, health_tabs, stat, gridlines, xaxis, bars, planned_row %}
 {% block title %}Training · Fuel &amp; Form{% endblock %}
 {% block sync %}{{ sync_button(garmin, polar, limited) }}{% endblock %}
 {% macro session(s) %}
@@ -21,6 +21,23 @@
     <p class="hint notes">Distance adds up your Garmin workouts for that sport, treadmill and indoor rides included.</p>
   </section>
 {% endif %}{% endmacro %}
+{% macro week_line(w) %}<b>Week {{ w.n }}</b><span class="when">{{ w.label }}</span>{% for t in w.tags %}<em class="plan-tag">{{ t }}</em>{% endfor %}{% endmacro %}
+{% macro week(w, past=False) %}
+<details class="plan-week"><summary>{{ week_line(w) }}<span class="load">{% if past %}{{ w.done }} of {{ w.count }} done{% else %}{{ w.hours or '' }}{% endif %}</span>{{ icon('right', 18) }}</summary><div class="plan-list">{% for p in w.rows %}{{ planned_row(p, True) }}{% endfor %}</div></details>
+{% endmacro %}
+{% macro plan_card() %}{% if plan %}
+  <section class="card" id="plan" aria-labelledby="plan-heading">
+    <h2 id="plan-heading">Training plan</h2>
+    {% set w = plan.current %}
+    {% if w %}
+    <p class="plan-now">{{ week_line(w) }}<span class="when">{% if plan.started %}{{ w.done }} of {{ w.count }} done{% else %}Starts {{ plan.starts }}{% endif %}{% if w.hours %} · {{ w.hours }} planned{% endif %}</span></p>
+    <div class="plan-list two-up">{% for p in w.rows %}{{ planned_row(p, True) }}{% endfor %}</div>
+    {% elif not plan.ahead %}<p class="hint">This plan has finished. Ask Claude to add the next one.</p>{% endif %}
+    {% if plan.ahead %}<h3 class="spaced">Weeks ahead</h3><div class="plan-weeks">{% for w in plan.ahead %}{{ week(w) }}{% endfor %}</div>{% endif %}
+    {% if plan.past %}<details class="more-sessions"><summary>{{ plan.past|length }} earlier {{ 'week' if plan.past|length == 1 else 'weeks' }}</summary><div class="plan-weeks">{% for w in plan.past|reverse %}{{ week(w, True) }}{% endfor %}</div></details>{% endif %}
+    <p class="hint notes">A session is ticked off when your watch syncs a workout of the same sport that day, or another day that week. To move or ease one, ask Claude.</p>
+  </section>
+{% endif %}{% endmacro %}
 {% block content %}
 {% set v = view %}
 <main id="main" class="page wide training" data-sync-root data-start="{{ end - days_ago[7] }}" data-end="{{ end }}">
@@ -33,6 +50,7 @@
     <p>Your fitness, fatigue and form are worked out from the workouts your watch records.</p>
     <a class="btn primary" href="/settings#garmin">Open Settings</a>
   </section>
+  {{ plan_card() }}
   {{ equipment_card() }}
   {% else %}
   <div class="hero-grid">
@@ -78,6 +96,8 @@
       {{ xaxis(t.axis) }}
     </section>
   </div>
+
+  {{ plan_card() }}
 
   <div class="wide-two">
     {% set b = v.build %}
