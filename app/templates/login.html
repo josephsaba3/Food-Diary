@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% block title %}Sign in · Food diary{% endblock %}
+{% block title %}Sign in · Fuel &amp; Form{% endblock %}
 {% block content %}
 <main id="main" class="auth-page">
-  <span class="auth-mark" aria-hidden="true">FD</span>
-  <h1>Food diary</h1>
+  <span class="auth-mark" aria-hidden="true">F&amp;F</span>
+  <h1>Fuel &amp; Form</h1>
   <p class="lede">A little space for what you ate<br>and how you felt.</p>
   <form method="post" action="/login" class="auth-form">
     <input type="hidden" name="csrf" value="{{ csrf }}">

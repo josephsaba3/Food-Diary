@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#F3F5F9">
   <meta name="robots" content="noindex, nofollow">
   <meta name="csrf-token" content="{{ csrf }}">
-  <title>{% block title %}Food diary{% endblock %}</title>
+  <title>{% block title %}Fuel &amp; Form{% endblock %}</title>
   <script src="{{ asset['theme.js'] }}"></script>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="manifest" href="/static/manifest.webmanifest">
@@ -19,11 +19,11 @@
   <a href="#main" class="skip-link no-print">Skip to content</a>
   {% macro mode() %}<button class="icon-btn mode" type="button" data-theme-toggle aria-label="Switch between light and dark">{{ icon('sun', 21) }}{{ icon('moon', 21) }}</button>{% endmacro %}
   {% if section %}
-  {% set nav = (("today", "/", "Day"), ("health", "/training", "Health"), ("report", "/report", "Report"), ("settings", "/settings", "Settings")) %}
+  {% set nav = (("today", "/", "Day"), ("health", "/training", "Vitals"), ("report", "/report", "Report"), ("settings", "/settings", "Settings")) %}
   {% macro tab(key, href, label) %}<a href="{{ href }}" {% if section == key %}aria-current="{{ 'page' if request.url.path == href else 'true' }}"{% endif %}>{{ label }}</a>{% endmacro %}
   <header class="top no-print">
     <div class="bar">
-      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">FD</span><span class="brand-name">Food diary</span></a>
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">F&amp;F</span><span class="brand-name">Fuel &amp; Form</span></a>
       <nav class="seg" aria-label="Sections">{% for key, href, label in nav %}{{ tab(key, href, label) }}{% endfor %}</nav>
       <div class="bar-side">
         {% block sync %}{% endblock %}

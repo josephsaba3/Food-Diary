@@ -1,4 +1,4 @@
-/* Food diary: soft cards, two modes, phone first. Light and dark share every rule below; only the colours in :root change.
+/* Fuel & Form: soft cards, two modes, phone first. Light and dark share every rule below; only the colours in :root change.
    What colours mean: --ac actions; --g fitness, steps and food logged; --blu heart rate, fatigue; --amb form, stress and symptoms;
    --sky water and speed; --hot high stress only; --v1 to --v5 a route's speed, red (slow) to green (fast). Tints come in threes: background (t), border (b) and ink (i).
    Dark colours are for screens only, so nothing ever prints on black. The printed report uses report-print.css instead of this file. */
@@ -73,7 +73,7 @@ label.caps{display:block}
 .top{max-width:1256px;margin:0 auto;padding:calc(18px + env(safe-area-inset-top)) var(--gutter) 12px}
 .bar{display:flex;align-items:center;justify-content:space-between;gap:16px;background:var(--glass);border:1px solid var(--bd);border-radius:99px;box-shadow:var(--sh2);padding:8px 10px 8px 14px}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.015em;white-space:nowrap}
-.brand-mark,.auth-mark{width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#0D9468,#0B6E52);color:#fff;font-size:15px;font-weight:700}
+.brand-mark,.auth-mark{width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#0D9468,#0B6E52);color:#fff;font-size:13px;font-weight:700}
 .bar-side{display:flex;align-items:center;gap:8px}
 .mode{background:var(--seg);border-radius:50%}
 .mode .i:first-child,[data-theme=dark] .mode .i:last-child{display:none}

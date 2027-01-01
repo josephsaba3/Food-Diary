@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_ui.html" import sync_button, sync_messages, health_tabs, stat, gridlines, xaxis, bars %}
-{% block title %}Training · Food diary{% endblock %}
+{% block title %}Training · Fuel &amp; Form{% endblock %}
 {% block sync %}{{ sync_button(garmin, polar, limited) }}{% endblock %}
 {% macro session(s) %}
 <a class="session-row" href="/training/{{ s.id }}"><span class="badge-icon">{{ icon(s.icon, 22) }}</span><b class="n">{{ s.name }}</b><span class="when">{{ s.when }}</span><span class="when">{{ s.sub }}</span><span class="load">{% if s.load is not none %}<b>{{ s.load }}</b> load{% endif %}</span>{{ icon('right', 20) }}</a>

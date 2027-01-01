@@ -31,7 +31,7 @@ class ImportBundle(BaseModel):
 
 def import_bundle(session, bundle: ImportBundle):
     if bundle.format != "food-diary-v1":
-        raise ValueError("Choose a Food diary JSON export.")
+        raise ValueError("Choose a Fuel & Form JSON export.")
     # Validate the whole bundle before writing any of it.
     validated = []
     for day in bundle.days:
