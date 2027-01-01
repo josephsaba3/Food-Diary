@@ -70,7 +70,7 @@ def test_a_workouts_page_fetches_its_recording_once(client, app, account):
     assert client.post(fetch).json() == {"trace": True, "route": True, "zones": True}
     assert len([c for c in account.calls if c[0].endswith("/details")]) == 1
     page = client.get(url).text
-    assert "data-fetch-detail" not in page and "Time in heart rate zones" in page and 'class="route"' in page
+    assert "data-fetch-detail" not in page and "Time in heart rate zones" in page and 'class="route by-speed"' in page and "Route by pace" in page
     assert "The zones are the ones set in Garmin." in page and 'class="lane trace-hr"' in page and 'class="lane trace-elevation"' in page
     # A later edit in Garmin Connect asks for the recording again; deleting the workout removes it.
     account.activities = [{**RUN, "startTimeLocal": f"{day} 06:15:00", "distance": 5000.0}]
@@ -97,6 +97,28 @@ def test_the_recording_comes_from_the_garmin_account_when_the_personal_api_refus
     assert client.post(f"/api/activities/{RUN['activityId']}/detail").json()["trace"] and asked == [(2000, 4000)]
     shared = client.get("/api/garmin").json()["fifteen_minute_data"]
     assert shared["trace"]["result"] == shared["zones"]["result"] == "available from your Garmin account"
+
+
+def test_a_route_is_coloured_by_speed():
+    # 1 km slow, 1 km quick, with the route's points much closer together over the first half than the readings are.
+    t, d, speed = [0], [0], [9.0]
+    while d[-1] < 2000:
+        v = 9.0 if d[-1] < 1000 else 15.0
+        t.append(t[-1] + 4); d.append(d[-1] + v / 3.6 * 4); speed.append(v)
+    route = [[0, n / 1e5] for n in range(0, 900, 3)] + [[0, n / 1e5] for n in range(900, 1801, 30)]
+    found = training_view.route_view({"route": route, "trace": {"t": t, "d": d, "speed": speed}}, "run")["speed"]
+    assert found["paths"][0].startswith("M0.00") and found["paths"][4].endswith("L100.00 0.00")
+    assert float(found["paths"][4].split()[0][1:]) == pytest.approx(50, abs=2)
+    assert [c["text"] for c in found["cuts"]] == ["5:53", "5:16", "4:46", "4:21"] and found["unit"] == "/km"
+    assert found["read"][0][2] == "0.0 km · 6:40 /km" and found["read"][-1][2] == "2.0 km · 4:00 /km"
+    # A swim without speed readings uses distance over time; the two stay close on a steady swim, so only middle colours show.
+    swim = {"route": route, "trace": {"t": list(range(0, 1201, 10)), "d": [n * 10 for n in range(121)]}}
+    found = training_view.route_view(swim, "swim")["speed"]
+    assert found["read"][-1][2] == "1,200 m · 1:40 /100 m" and [bool(p) for p in found["paths"]] == [False, False, True, False, False]
+    assert training_view.route_view(swim, "bike")["speed"]["word"] == "speed"
+    for trace in ({}, {"t": [0, 9], "d": [0, 0]}, {"t": [0, 9], "d": [None, None]}, {"t": [0, 9], "speed": [9, 9]}, {"t": [0, 9], "d": [0, 50], "speed": [0, 0]}):
+        view = training_view.route_view({"route": route, "trace": trace}, "run")
+        assert view["path"] and view["speed"] is None
 
 
 def test_races_and_a_past_build_are_saved_and_shown(client):

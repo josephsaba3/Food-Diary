@@ -4,6 +4,7 @@ Fitness, fatigue and form come from fitness.py; the readings along a workout fro
 said in words here is worked out from measurements, so a sentence never claims more than its numbers do.
 """
 import math
+from bisect import bisect_left, bisect_right
 from datetime import date, timedelta
 
 from . import fitness
@@ -14,6 +15,8 @@ SPANS = {42: "6 weeks", 91: "3 months"}
 BUILD_DAYS = 140        # how far before race day the two builds are compared
 SESSIONS_SHOWN = 8
 REGULAR_DAYS = 12       # training days in the last six weeks before form is worth reading
+SPEED_STEPS = 5         # colours along a route, slowest to fastest (.v1 to .v5)
+LEAST_SPREAD = .1       # the least those colours span, as a share of the usual speed
 EFFORTS = ((.85, "hard"), (.75, "steady"), (0, "easy"))  # average heart rate as a share of the estimated maximum
 
 
@@ -356,8 +359,39 @@ def zone_view(detail):
     return {"rows": rows, "estimated": bool(detail.get("zones_estimated"))}
 
 
-def route_view(detail, size=100):
-    """The route as an SVG path, north up, with the start and finish. No map behind it: tiles would tell a map service where."""
+def _speeds(trace):
+    """Distances along the workout (metres, rising) and the speed (km/h) at each. Without speed readings, which Garmin
+    can leave out of a swim, it's the distance covered in the half minute or so around each step."""
+    t, d, speed = trace.get("t") or [], trace.get("d") or [], trace.get("speed")
+    at = [i for i in range(len(d)) if d[i] is not None and (not speed or speed[i] is not None)]
+    found, lo, hi = [], 0, 0
+    for i in at:
+        if speed:
+            v = speed[i]
+        else:
+            while t[at[lo]] < t[i] - 15:
+                lo += 1
+            while hi < len(at) - 1 and t[at[hi]] < t[i] + 15:
+                hi += 1
+            gap = t[at[hi]] - t[at[lo]]
+            v = max(0, d[at[hi]] - d[at[lo]]) / gap * 3.6 if gap else 0
+        if not found or d[i] >= found[-1][0]:
+            found.append((d[i], v))
+    return [x for x, _ in found], [v for _, v in found]
+
+
+def _speed_steps(speeds):
+    """The speeds where one colour ends and the next begins: even steps over the middle 90% of the route, so a stop or a
+    GPS jump doesn't flatten the rest. An even effort keeps to the middle colours rather than showing tiny changes as big ones."""
+    ranked = sorted(speeds)
+    lo, hi = ranked[round((len(ranked) - 1) * .05)], ranked[round((len(ranked) - 1) * .95)]
+    middle, reach = (lo + hi) / 2, max(hi - lo, (lo + hi) / 2 * LEAST_SPREAD) / 2
+    return [middle - reach + 2 * reach * n / SPEED_STEPS for n in range(1, SPEED_STEPS)]
+
+
+def route_view(detail, kind=None, size=100):
+    """The route as an SVG path, north up, with the start and finish, and coloured by speed when there are readings for it.
+    No map behind it: tiles would tell a map service where."""
     points = (detail or {}).get("route") or []
     if len(points) < 2:
         return None
@@ -368,7 +402,44 @@ def route_view(detail, size=100):
     flat = [(x * scale, y * scale) for x, y in flat]
     width, height = max(x for x, _ in flat), max(y for _, y in flat)
     return {"path": " ".join(f"{'L' if i else 'M'}{x:.2f} {y:.2f}" for i, (x, y) in enumerate(flat)), "start": flat[0], "end": flat[-1],
-            "box": f"-5 -5 {max(width, 20) + 10:.1f} {max(height, 20) + 10:.1f}"}
+            "box": f"-5 -5 {max(width, 20) + 10:.1f} {max(height, 20) + 10:.1f}", "speed": _route_speed(flat, detail.get("trace") or {}, kind)}
+
+
+def _route_speed(flat, trace, kind):
+    """The route split by speed: one path for each step from slowest to fastest, the key, and a line of text for each point.
+
+    The route and the readings are kept apart, so they're lined up by how far along each point is. None without readings."""
+    distances, speeds = _speeds(trace)
+    along = [0.0]
+    for a, b in zip(flat, flat[1:]):
+        along.append(along[-1] + math.dist(a, b))
+    if len(distances) < 2 or distances[-1] <= 0 or not along[-1] or not any(speeds):
+        return None
+    along = [x / along[-1] * distances[-1] for x in along]
+
+    def speed_at(metres):
+        i = bisect_left(distances, metres)
+        if i in (0, len(distances)):
+            return speeds[min(i, len(distances) - 1)]
+        (d0, v0), (d1, v1) = (distances[i - 1], speeds[i - 1]), (distances[i], speeds[i])
+        return v0 + (v1 - v0) * (metres - d0) / (d1 - d0)
+
+    here = [speed_at((a + b) / 2) for a, b in zip(along, along[1:])]  # each stretch between two points
+    cuts = _speed_steps(here)
+    paths, last = [[] for _ in range(SPEED_STEPS)], None
+    for i, v in enumerate(here):
+        step = bisect_right(cuts, v)
+        if step != last:
+            paths[step].append(f"M{flat[i][0]:.2f} {flat[i][1]:.2f}")
+        paths[step].append(f"L{flat[i + 1][0]:.2f} {flat[i + 1][1]:.2f}")
+        last = step
+    swim = kind == "swim"
+    say = (lambda v: f"{_pace(v, 100)} /100 m") if swim else (lambda v: f"{_pace(v)} /km") if kind == "run" else (lambda v: f"{v:.1f} km/h")
+    far = (lambda m: f"{m:,.0f} m") if swim else (lambda m: f"{m / 1000:.1f} km")
+    return {"word": "speed" if kind == "bike" else "pace", "unit": "/100 m" if swim else "/km" if kind == "run" else "km/h",
+            "paths": [" ".join(p) for p in paths],
+            "cuts": [{"left": (n + 1) / SPEED_STEPS * 100, "text": _pace(v, 100 if swim else 1000) if kind != "bike" else f"{v:.1f}"} for n, v in enumerate(cuts)],
+            "read": [[round(x, 1), round(y, 1), f"{far(along[i])} · {say(here[min(i, len(here) - 1)])}"] for i, (x, y) in enumerate(flat)]}
 
 
 def garmin_table(a, slots=()):
@@ -437,7 +508,7 @@ def workout_page(a, detail, scores, activities, day, today, slots=(), meals=None
         "id": a["id"], "name": card["name"], "icon": icon_for(a.get("type")), "noun": noun_for(a.get("type")),
         "when": f"{day:%A} {day.day} {day:%B}" + (f" {day.year}" if day.year != today.year else "") + (f", {card['when']}" if card["when"] else ""),
         "facts": main, "more": rest, "headline": headline, "sentence": sentence, "effect": effect(scores, a),
-        "trace": trace_view(detail, a), "zones": zone_view(detail), "route": route_view(detail), "splits": lap_tables(a),
+        "trace": trace_view(detail, a), "zones": zone_view(detail), "route": route_view(detail, icon_for(a.get("type"))), "splits": lap_tables(a),
         "garmin": garmin_table(a, slots), "food": food_around(a, meals or {}, previous or {}, labels or {}),
         "fetched": detail is not None, "stale": detail is not None and not detail["current"],
         "previous": link(listed[at - 1]) if at else None, "next": link(listed[at + 1]) if at + 1 < len(listed) else None,

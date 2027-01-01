@@ -164,6 +164,15 @@ def run():
             expect(readout).to_contain_text("Point at or tap")
             lane.press("ArrowLeft")
             expect(readout).to_contain_text("bpm")
+            route = page.locator("svg.route")
+            route.scroll_into_view_if_needed()
+            box = route.bounding_box()
+            page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+            expect(page.locator("[data-route] [data-readout]")).to_contain_text("27.0 km/h")
+            assert route.bounding_box() == box  # reading it doesn't move it
+            assert page.locator(".route-at").is_visible()
+            page.mouse.move(5, 5)
+            expect(page.locator("[data-route] [data-readout]")).to_contain_text("Tap the route")
             page.goto(origin + "/training")
             expect(page.locator("#trend [data-readout]")).to_contain_text("fitness")
             # Equipment: a distance is kept when it's left as shown, and starting again counts from today.
