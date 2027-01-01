@@ -44,9 +44,10 @@ def create_app(settings=None, garmin_http=None, push_http=None, polar_http=None)
     sessions = session_factory(engine)
     security = Security(settings)
     templates = Jinja2Templates(directory=ROOT / "templates")
-    # Version asset URLs by content so phones never pair a fresh page with stale CSS or JS.
+    # Version asset URLs by content so phones never pair a fresh page with stale CSS or JS,
+    # and browsers fetch a changed manifest or icon. The manifest and sw.js name their PNGs with ?v=; raise it when those change.
     templates.env.globals["asset"] = {name: f"/static/{name}?v={hashlib.sha256((ROOT / 'static' / name).read_bytes()).hexdigest()[:12]}"
-                                      for name in ("app.css", "app.js", "theme.js", "report-print.css")}
+                                      for name in ("app.css", "app.js", "theme.js", "report-print.css", "icon.svg", "apple-touch-icon.png", "manifest.webmanifest")}
     oauth = OAuth(settings, sessions, security, templates)
     link = GarminLink(settings, sessions, garmin_http)
     polar = PolarLink(settings, sessions, polar_http)

@@ -24,6 +24,10 @@ spacing: {gutter: "24px (14px on phones)", gap: "20px (14px on phones)"}
 - Dark variables sit inside `@media screen`, so nothing prints dark.
 - Use a variable for every colour. A plain hex value belongs only where it looks the same in both (the green header of a workout, the brand mark).
 
+## Logo
+
+A bowl (fuel) under two lanes of a running track (form), white and pale mint on the green gradient. `app/static/icon.svg` is the master; `logo()` in `_icons.html` is the same drawing for the header and sign-in page, and the PNGs are renders of it. The maskable icon is drawn smaller so Android can crop it, and the notification badge is all white. After changing a PNG, raise its `?v=` in the manifest and `sw.js`.
+
 ## The printed report
 
 `app/static/report-print.css` is a frozen copy of the styles the PDF was made with. The report page loads it for print and `app.css` for the screen. **Don't edit it, the `.report-doc` markup or the report's page title unless the PDF itself should change.** To check, print `/report` to PDF before and after a change and compare the pages.
